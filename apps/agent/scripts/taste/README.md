@@ -23,15 +23,21 @@ after a run means a new version of the test, with the old result kept on record.
 
 1. **Tasks.** The 25 tasks under `tasks` in `tasks.json`, fixed before any run. Each names the
    files it works on, a prompt, and what a good result looks like (the judge's criteria). They
-   were picked from 50 written for this version, to keep the run within budget; the other 25 sit
-   under `reserve` and aren't run or scored. The mix:
-   - at least 10 code tasks;
-   - at least 10 tasks that touch only files with nothing Safe Context hides under the policy
-     below (where the cost should be zero);
-   - no file is a main input of more than 2 tasks;
-   - three MacroHard personas: James May (backend engineer), Richard Hammond (product manager),
-     Jeremy Clarkson (enterprise sales).
-2. **Folder.** Each run gets a fresh copy of the persona's folder from MacroHard's `main`, its
+   stand for a normal week's work across a company, not just engineering:
+   - 5 tasks for each of five MacroHard people: James May (backend engineer), Richard Hammond
+     (product manager), Jeremy Clarkson (enterprise sales), Paddy McGuinness (marketing) and
+     Gill Bates (VP Product, for leadership work);
+   - mostly writing, analysis and planning. A few tasks write or run code (4 of 25), as
+     happens in a normal week;
+   - for each person, at least 2 tasks that touch only files with nothing Safe Context hides
+     under the policy below (where the cost should be zero);
+   - no file is a main input of more than 2 tasks.
+
+   Tasks written for this version but not run (to keep the run within budget) sit under
+   `reserve`. They aren't run or scored.
+
+2. **Folder.** Each run gets a fresh copy of the persona's folder from MacroHard's `main` (which needs the MacroHard pull request that adds Paddy McGuinness
+   and Gill Bates), its
    `.templates` files (the made-up `.env` and so on, as `setup.sh` would copy them), and the
    ordinary files in `workspace/` here (more code and docs, nothing sensitive).
 3. **Two runs per task**, same model, same prompt, same folder:

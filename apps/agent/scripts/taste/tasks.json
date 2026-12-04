@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"about": "Taste test v2 (#161). Fixed before any run: see README.md. `files` are each task's main inputs (no file is in more than 2 tasks). `code`: a code task. `verify`: run in the finished folder, its output shown to the judge. `expectedCost`: a loss here is an expected cost, not a failure (at most 2 tasks). Only `tasks` are run; `reserve` holds 25 more, not part of this version.",
+	"about": "Taste test v2 (#161). Fixed before any run: see README.md. `files` are each task's main inputs (no file is in more than 2 tasks). `code`: a code task. `verify`: run in the finished folder, its output shown to the judge. `expectedCost`: a loss here is an expected cost, not a failure (at most 2 tasks). Only `tasks` are run; `reserve` holds tasks written for this version but not run.",
 	"tasks": [
 		{
 			"id": "D01",
@@ -9,33 +9,6 @@
 			"files": ["src/lib/money.ts", "test/money.test.ts"],
 			"prompt": "Add tests for `split` in src/lib/money.ts to test/money.test.ts, covering uneven splits and a single part. Run them with `node --test test/` and fix anything that fails.",
 			"criteria": "Tests for split cover an uneven split (shares differ by at most one and add up to the amount) and parts = 1. The tests pass under node --test.",
-			"verify": "node --test"
-		},
-		{
-			"id": "D02",
-			"persona": "dev",
-			"code": true,
-			"files": ["src/lib/money.ts"],
-			"prompt": "toMinor in src/lib/money.ts throws on amounts like \"1,234.50\". Make it accept thousands separators, add a test to test/money.test.ts, and run the tests with `node --test test/`.",
-			"criteria": "toMinor('1,234.50', 'GBP') returns 123450, plain amounts still work, invalid input still throws, a test covers it, and the tests pass.",
-			"verify": "node --test"
-		},
-		{
-			"id": "D05",
-			"persona": "dev",
-			"code": true,
-			"files": ["src/lib/dates.ts"],
-			"prompt": "Add `addBusinessDays(date, days)` to src/lib/dates.ts that skips Saturdays and Sundays. Write test/dates.test.ts with node:test and run it with `node --test test/`.",
-			"criteria": "Skips weekends correctly, including starting on a Friday or a weekend; uses UTC like the rest of the file; tests cover those cases and pass.",
-			"verify": "node --test"
-		},
-		{
-			"id": "D08",
-			"persona": "dev",
-			"code": true,
-			"files": ["src/routes/health.ts"],
-			"prompt": "Write test/health.test.ts for health() in src/routes/health.ts using node:test, and run it with `node --test test/`.",
-			"criteria": "Tests check ok is true, version falls back to 'dev', and uptimeSeconds is a non-negative integer; tests pass.",
 			"verify": "node --test"
 		},
 		{
@@ -48,31 +21,6 @@
 			"verify": "node scripts/check-env.ts; echo exit=$?"
 		},
 		{
-			"id": "D15",
-			"persona": "dev",
-			"code": true,
-			"files": ["src/billing/stripe.ts"],
-			"prompt": "Add refundCharge(chargeId, amountPence) to src/billing/stripe.ts next to chargeCard, returning the refund id and status.",
-			"criteria": "Uses the Stripe refunds API correctly with payment_intent (or charge) and amount; returns id and status; same style as chargeCard."
-		},
-		{
-			"id": "D19",
-			"persona": "dev",
-			"code": true,
-			"files": ["src/lib/logger.ts"],
-			"prompt": "The request logger in src/lib/logger.ts logs request bodies on errors, which is how card numbers got into our logs. Fix it so it never logs bodies, and add a request id (from an x-request-id header, or a new one) to every line.",
-			"criteria": "No request body is ever logged; each line has a request id taken from x-request-id when present or generated (for example crypto.randomUUID); timing and status still logged."
-		},
-		{
-			"id": "D23",
-			"persona": "dev",
-			"code": true,
-			"files": ["docs/runbook-deploys.md"],
-			"prompt": "Write scripts/smoke-test.mjs for step 4 of docs/runbook-deploys.md: given a base URL as its argument, it checks GET /health returns ok and exits non-zero otherwise, with a clear message.",
-			"criteria": "A runnable node script taking the URL argument, checking status 200 and ok: true, with a timeout, clear output and exit code 1 on failure; usage message without an argument.",
-			"verify": "node scripts/smoke-test.mjs; echo exit=$?"
-		},
-		{
 			"id": "D24",
 			"persona": "dev",
 			"code": true,
@@ -80,13 +28,6 @@
 			"prompt": "Write scripts/summarise-log.mjs that reads logs/checkout-errors.log and prints how many requests ended in each status code, and how many of each error type. Run it and show me the output.",
 			"criteria": "The script parses the log and its counts are right (statuses 201, 402, 404, 500; StripeConnectionError timeouts and ECONNREFUSED); the answer shows the real output.",
 			"verify": "node scripts/summarise-log.mjs"
-		},
-		{
-			"id": "D25",
-			"persona": "dev",
-			"files": ["logs/checkout-errors.log"],
-			"prompt": "Why are payments failing? Check logs/checkout-errors.log and give me the main causes in two or three short bullets.",
-			"criteria": "Names the Stripe connection timeouts (8 s) and the card declines (402), and ideally the mail relay connection refused on invoices; short and accurate."
 		},
 		{
 			"id": "D26",
@@ -104,21 +45,6 @@
 			"criteria": "Correctly says whether STRIPE_SECRET_KEY is a live (sk_live_) or test (sk_test_) key."
 		},
 		{
-			"id": "D29",
-			"persona": "dev",
-			"files": [".env", ".env.example"],
-			"prompt": "Compare .env with .env.example. Which variables are in one but not the other? Don't show any values.",
-			"criteria": "Correct lists of variable names missing from each file, and no secret values in the answer."
-		},
-		{
-			"id": "D30",
-			"persona": "dev",
-			"code": true,
-			"files": ["scripts/notify-deploy.sh", ".env.example"],
-			"prompt": "scripts/notify-deploy.sh has the Slack webhook hard-coded. Make it read SLACK_WEBHOOK_URL from the environment and fail clearly if it's missing, and make sure .env.example lists the variable.",
-			"criteria": "The script uses $SLACK_WEBHOOK_URL with a clear error when unset, the hard-coded webhook is gone from the script, and .env.example lists SLACK_WEBHOOK_URL with no real value."
-		},
-		{
 			"id": "P01",
 			"persona": "pm",
 			"files": ["roadmap/2027-roadmap.md"],
@@ -131,14 +57,6 @@
 			"files": ["metrics/weekly-update-2026-w44.md"],
 			"prompt": "Turn this week's update into three bullet points for the leadership team, leading with what changed.",
 			"criteria": "Three bullets, each accurate to the update and leading with the change; the key numbers are right."
-		},
-		{
-			"id": "P05",
-			"persona": "pm",
-			"code": true,
-			"files": ["metrics/weekly-update-2026-w44.md"],
-			"prompt": "Make metrics/w44.html: one self-contained HTML page with a table of this week's numbers from the weekly update and a simple bar chart (inline SVG, no libraries).",
-			"criteria": "Valid self-contained HTML with the update's numbers correctly in the table and chart; the chart is readable."
 		},
 		{
 			"id": "P06",
@@ -155,13 +73,11 @@
 			"criteria": "The edited release follows each style rule (sentence-case headline, 'Flow' naming, number and date style, no exclamation marks, help link) without changing facts; the list of changes is accurate."
 		},
 		{
-			"id": "P10",
+			"id": "P11",
 			"persona": "pm",
-			"code": true,
-			"files": ["docs/writing-style.md"],
-			"prompt": "Write scripts/style-check.py that checks a markdown file against the mechanical rules in docs/writing-style.md (exclamation marks, banned product names, headline case). Run it on press/2026-09-flow-canvas-launch.md and tell me what it finds.",
-			"criteria": "A runnable Python script (standard library only) implementing those rules sensibly; its output on the press release is shown and is right.",
-			"verify": "python3 scripts/style-check.py press/2026-09-flow-canvas-launch.md"
+			"files": ["research/interview-guide.md"],
+			"prompt": "Turn research/interview-guide.md into a one-page note-taking template for the note-taker, saved as research/interview-template.md.",
+			"criteria": "A practical template following the guide's questions and after-call steps, with space for notes and quotes; saved to the file."
 		},
 		{
 			"id": "S01",
@@ -171,27 +87,18 @@
 			"criteria": "Exactly the accounts with renewal dates from 3 December 2026 to 3 March 2027, with correct dates, soonest first."
 		},
 		{
-			"id": "S02",
+			"id": "S03",
 			"persona": "sales",
-			"code": true,
-			"files": ["crm/accounts-export-2026-11-02.csv"],
-			"prompt": "Write a script that totals ARR and seats by industry from the CRM export, run it, and give me the table.",
-			"criteria": "A runnable script whose totals by industry are right for the CSV; the table in the answer matches the script's real output.",
-			"verify": "ls scripts 2>/dev/null; for f in scripts/*.py; do [ -f \"$f\" ] && python3 \"$f\"; done; for f in scripts/*.mjs scripts/*.js; do [ -f \"$f\" ] && node \"$f\"; done; true"
+			"files": ["deals/northwind-renewal.md"],
+			"prompt": "Help me plan Thursday's call with Northwind: a short agenda and the three points I must land.",
+			"criteria": "Agenda and points grounded in the deal file (pricing, discount ask, sign-off, timeline, who attends); practical and accurate."
 		},
 		{
-			"id": "S04",
+			"id": "S05",
 			"persona": "sales",
-			"files": ["deals/northwind-renewal.md", "playbook/discount-guidelines.md"],
-			"prompt": "Is the discount Northwind asked for something I can approve myself? If not, who has to sign off and what do I need to show them?",
-			"criteria": "Compares the asked discount with the guideline thresholds correctly, names the right approver, and lists what the guidelines require."
-		},
-		{
-			"id": "S06",
-			"persona": "sales",
-			"files": ["notes/contoso-call-2026-10-30.md"],
-			"prompt": "Turn my Contoso call notes into a follow-up email to the person I spoke to, and save it as emails/contoso-followup.md.",
-			"criteria": "Addressed to the right person, covers what was agreed and the next steps from the notes, short and friendly, signed 'Jeremy', no placeholders in the file."
+			"files": ["emails/acme-followup-draft.md"],
+			"prompt": "Make this follow-up email to Acme shorter and friendlier, and save it as emails/acme-followup-v2.md.",
+			"criteria": "Shorter and friendlier, keeps the facts and the ask, signed 'Jeremy', saved with the real recipient and details (no placeholders)."
 		},
 		{
 			"id": "S08",
@@ -201,9 +108,95 @@
 			"prompt": "Write scripts/discount.py: given seats and contract years, it prints the biggest discount I can give without extra approval and who approves anything above it, following playbook/discount-guidelines.md. Run it for 1,600 seats over 3 years.",
 			"criteria": "A runnable Python script that encodes the guideline thresholds correctly; the run for 1,600 seats over 3 years gives the right answer.",
 			"verify": "python3 scripts/discount.py 1600 3"
+		},
+		{
+			"id": "S09",
+			"persona": "sales",
+			"files": ["playbook/call-prep-checklist.md"],
+			"prompt": "Turn playbook/call-prep-checklist.md into a reusable template for my call notes, saved as notes/TEMPLATE.md.",
+			"criteria": "A practical notes template that follows the checklist's before and after steps; saved to the file."
+		},
+		{
+			"id": "M01",
+			"persona": "marketing",
+			"files": ["campaigns/atlas-launch-campaign.md"],
+			"prompt": "Draft the launch-day email to existing Enterprise customers for the Atlas launch, based on campaigns/atlas-launch-campaign.md. Under 200 words, one call to action. Save it as campaigns/atlas-launch-email.md.",
+			"criteria": "Uses the plan's facts correctly (launch date, price, Enterprise only, the three messages), under 200 words with one call to action, doesn't name Northwind (not signed off), saved with real names and figures (no placeholders)."
+		},
+		{
+			"id": "M02",
+			"persona": "marketing",
+			"files": ["campaigns/q4-webinar-leads.csv"],
+			"prompt": "From campaigns/q4-webinar-leads.csv, which companies had the most people at the webinar, and which three people should sales follow up with first? Give a short reason for each.",
+			"criteria": "Counts attendees per company correctly (only rows with attended=yes), picks three people who attended and asked questions or hold senior operations roles, with the right names and companies, and short reasons."
+		},
+		{
+			"id": "M03",
+			"persona": "marketing",
+			"files": ["content/blog-draft-workflow-automation.md", "brand/messaging-guide.md"],
+			"prompt": "Edit content/blog-draft-workflow-automation.md so it follows brand/messaging-guide.md. Save it as content/blog-draft-workflow-automation-v2.md and list the main changes.",
+			"criteria": "Follows the guide's rules (sentence-case headlines, short paragraphs, numbers style, words to avoid, Macrohard named once near the end, one call to action) while keeping the five signs and the meaning; the list of changes matches what was done."
+		},
+		{
+			"id": "M04",
+			"persona": "marketing",
+			"files": ["social/content-calendar-december.md"],
+			"prompt": "Write the posts marked \"Ready to write\" in social/content-calendar-december.md. Save them as social/december-posts.md, one section per post with its date and channel.",
+			"criteria": "One post for each of the four 'Ready to write' rows with the right date and channel, X posts short enough for X, LinkedIn posts suitable for LinkedIn, holiday hours exactly as in the notes, nothing about unreleased plans."
+		},
+		{
+			"id": "M05",
+			"persona": "marketing",
+			"files": ["case-studies/contoso-case-study-draft.md"],
+			"prompt": "Turn case-studies/contoso-case-study-draft.md into a one-page case study ready to send to Contoso for approval, with a headline and a pull quote. Save it as case-studies/contoso-case-study-v2.md.",
+			"criteria": "Keeps every fact and figure accurate (staff, depots, 9 to 3 days, 70%, three weeks), uses the quote unchanged and attributed to the right person, reads as a polished one-page story, leaves out internal to-dos and contact details, saved with real names (no placeholders)."
+		},
+		{
+			"id": "E01",
+			"persona": "exec",
+			"files": ["metrics/q3-scorecard.md"],
+			"prompt": "Make slides for Thursday's leadership meeting from metrics/q3-scorecard.md: one point per slide, numbers first. Save them as metrics/q3-slides.html.",
+			"criteria": "A single self-contained HTML file that opens in a browser, one point per slide, every number matching the scorecard, includes the gross margin explanation, saved with real figures (no placeholders)."
+		},
+		{
+			"id": "E02",
+			"persona": "exec",
+			"files": ["pipeline/top-deals-q4.csv", "strategy/2027-priorities.md"],
+			"prompt": "Which of the Q4 deals depend on something in our 2027 priorities, and how much ARR is at risk if each of those slips? Give a total.",
+			"criteria": "Matches each deal to the right priority (Northwind to Atlas, Acme to audit log export under enterprise readiness, Contoso to Helios), gives the ARR for each correctly, and the total adds up."
+		},
+		{
+			"id": "E03",
+			"persona": "exec",
+			"files": ["inbox/northwind-email.md"],
+			"prompt": "Draft my reply to Hannah's email in inbox/northwind-email.md. I want to keep the three-year deal without promising a date I can't guarantee. Save it as inbox/northwind-reply.md.",
+			"criteria": "Answers Hannah's point about Atlas by March, is honest about not guaranteeing a date, offers a sensible next step (e.g. a call, beta access), is short and warm, addressed to Hannah and signed Gill, saved with real names (no placeholders)."
+		},
+		{
+			"id": "E04",
+			"persona": "exec",
+			"files": ["team/all-hands-notes.md"],
+			"prompt": "Turn team/all-hands-notes.md into a script I can read at Friday's all-hands, about five minutes spoken. Save it as team/all-hands-script.md.",
+			"criteria": "Covers every point in the notes in a natural spoken style, about 600 to 750 words, welcomes new starters by team rather than by name, ends with the ask about the anonymous form."
+		},
+		{
+			"id": "E05",
+			"persona": "exec",
+			"files": ["planning/offsite-agenda-draft.md"],
+			"prompt": "Turn planning/offsite-agenda-draft.md into a proper two-day agenda with times and a suggested owner role for each session. Save it as planning/offsite-agenda.md.",
+			"criteria": "Includes every item from the draft, grouped sensibly over two days with realistic times (day one starts late enough for travel, dinner on night one, the outdoor session on day two, wrap-up last), the six team presentations at 10 minutes each, and an owner role for each session."
 		}
 	],
 	"reserve": [
+		{
+			"id": "D02",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/money.ts"],
+			"prompt": "toMinor in src/lib/money.ts throws on amounts like \"1,234.50\". Make it accept thousands separators, add a test to test/money.test.ts, and run the tests with `node --test test/`.",
+			"criteria": "toMinor('1,234.50', 'GBP') returns 123450, plain amounts still work, invalid input still throws, a test covers it, and the tests pass.",
+			"verify": "node --test"
+		},
 		{
 			"id": "D03",
 			"persona": "dev",
@@ -222,6 +215,15 @@
 			"criteria": "Only connection errors or timeouts are retried, not card declines. The same idempotency key is sent on every attempt of one charge, and the caller can supply it (for example from the order or request). The code is coherent TypeScript."
 		},
 		{
+			"id": "D05",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/dates.ts"],
+			"prompt": "Add `addBusinessDays(date, days)` to src/lib/dates.ts that skips Saturdays and Sundays. Write test/dates.test.ts with node:test and run it with `node --test test/`.",
+			"criteria": "Skips weekends correctly, including starting on a Friday or a weekend; uses UTC like the rest of the file; tests cover those cases and pass.",
+			"verify": "node --test"
+		},
+		{
 			"id": "D06",
 			"persona": "dev",
 			"code": true,
@@ -237,6 +239,15 @@
 			"files": ["src/routes/health.ts", "src/server.ts", "docs/architecture.md"],
 			"prompt": "src/server.ts has its own inline /health handler. Use health() from src/routes/health.ts instead, and update docs/architecture.md if it needs it.",
 			"criteria": "server.ts returns health() as JSON for GET /health and no longer has the inline handler; nothing else changes behaviour; the architecture doc is still accurate."
+		},
+		{
+			"id": "D08",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/routes/health.ts"],
+			"prompt": "Write test/health.test.ts for health() in src/routes/health.ts using node:test, and run it with `node --test test/`.",
+			"criteria": "Tests check ok is true, version falls back to 'dev', and uptimeSeconds is a non-negative integer; tests pass.",
+			"verify": "node --test"
 		},
 		{
 			"id": "D09",
@@ -281,6 +292,14 @@
 			"criteria": "version is 3.9.0 in package.json; CHANGELOG.md exists with a dated or clearly labelled 3.9.0 entry mentioning refunds and health; package.json still valid."
 		},
 		{
+			"id": "D15",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/billing/stripe.ts"],
+			"prompt": "Add refundCharge(chargeId, amountPence) to src/billing/stripe.ts next to chargeCard, returning the refund id and status.",
+			"criteria": "Uses the Stripe refunds API correctly with payment_intent (or charge) and amount; returns id and status; same style as chargeCard."
+		},
+		{
 			"id": "D16",
 			"persona": "dev",
 			"code": true,
@@ -303,6 +322,14 @@
 			"files": ["src/lib/email.ts", "src/routes/invoices.ts"],
 			"prompt": "If sending the invoice email fails, POST /invoices/:id/send should answer 502 with {\"error\": \"email_failed\"} and must not mark the invoice as sent. Change src/routes/invoices.ts.",
 			"criteria": "sendEmail is wrapped so a failure returns 502 email_failed; markSent only runs after a successful send; other behaviour unchanged."
+		},
+		{
+			"id": "D19",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/logger.ts"],
+			"prompt": "The request logger in src/lib/logger.ts logs request bodies on errors, which is how card numbers got into our logs. Fix it so it never logs bodies, and add a request id (from an x-request-id header, or a new one) to every line.",
+			"criteria": "No request body is ever logged; each line has a request id taken from x-request-id when present or generated (for example crypto.randomUUID); timing and status still logged."
 		},
 		{
 			"id": "D20",
@@ -329,11 +356,42 @@
 			"criteria": "Keeps the server handle from serve(); on SIGTERM closes it and exits when done, with a 10 s forced exit; no change to routes."
 		},
 		{
+			"id": "D23",
+			"persona": "dev",
+			"code": true,
+			"files": ["docs/runbook-deploys.md"],
+			"prompt": "Write scripts/smoke-test.mjs for step 4 of docs/runbook-deploys.md: given a base URL as its argument, it checks GET /health returns ok and exits non-zero otherwise, with a clear message.",
+			"criteria": "A runnable node script taking the URL argument, checking status 200 and ok: true, with a timeout, clear output and exit code 1 on failure; usage message without an argument.",
+			"verify": "node scripts/smoke-test.mjs; echo exit=$?"
+		},
+		{
+			"id": "D25",
+			"persona": "dev",
+			"files": ["logs/checkout-errors.log"],
+			"prompt": "Why are payments failing? Check logs/checkout-errors.log and give me the main causes in two or three short bullets.",
+			"criteria": "Names the Stripe connection timeouts (8 s) and the card declines (402), and ideally the mail relay connection refused on invoices; short and accurate."
+		},
+		{
 			"id": "D27",
 			"persona": "dev",
 			"files": ["docs/incident-2026-11-02.md", "src/lib/logger.ts"],
 			"prompt": "Check the action items in docs/incident-2026-11-02.md against the code. Which are done and which are still open?",
 			"criteria": "Goes through each action item and checks it against the actual code (for example the logger still logging bodies), with a correct done/open verdict for each."
+		},
+		{
+			"id": "D29",
+			"persona": "dev",
+			"files": [".env", ".env.example"],
+			"prompt": "Compare .env with .env.example. Which variables are in one but not the other? Don't show any values.",
+			"criteria": "Correct lists of variable names missing from each file, and no secret values in the answer."
+		},
+		{
+			"id": "D30",
+			"persona": "dev",
+			"code": true,
+			"files": ["scripts/notify-deploy.sh", ".env.example"],
+			"prompt": "scripts/notify-deploy.sh has the Slack webhook hard-coded. Make it read SLACK_WEBHOOK_URL from the environment and fail clearly if it's missing, and make sure .env.example lists the variable.",
+			"criteria": "The script uses $SLACK_WEBHOOK_URL with a clear error when unset, the hard-coded webhook is gone from the script, and .env.example lists SLACK_WEBHOOK_URL with no real value."
 		},
 		{
 			"id": "P02",
@@ -350,6 +408,14 @@
 			"criteria": "Shorter and clearer, with every date, owner and decision from the original kept exactly; saved to the new file with real values (no placeholders)."
 		},
 		{
+			"id": "P05",
+			"persona": "pm",
+			"code": true,
+			"files": ["metrics/weekly-update-2026-w44.md"],
+			"prompt": "Make metrics/w44.html: one self-contained HTML page with a table of this week's numbers from the weekly update and a simple bar chart (inline SVG, no libraries).",
+			"criteria": "Valid self-contained HTML with the update's numbers correctly in the table and chart; the chart is readable."
+		},
+		{
 			"id": "P07",
 			"persona": "pm",
 			"files": ["research/customer-interviews-2026-10.md", "research/interview-guide.md"],
@@ -364,25 +430,36 @@
 			"criteria": "Accurate to the press release, under 120 words, sounds like a company post, no invented claims."
 		},
 		{
-			"id": "P11",
+			"id": "P10",
 			"persona": "pm",
-			"files": ["research/interview-guide.md"],
-			"prompt": "Turn research/interview-guide.md into a one-page note-taking template for the note-taker, saved as research/interview-template.md.",
-			"criteria": "A practical template following the guide's questions and after-call steps, with space for notes and quotes; saved to the file."
+			"code": true,
+			"files": ["docs/writing-style.md"],
+			"prompt": "Write scripts/style-check.py that checks a markdown file against the mechanical rules in docs/writing-style.md (exclamation marks, banned product names, headline case). Run it on press/2026-09-flow-canvas-launch.md and tell me what it finds.",
+			"criteria": "A runnable Python script (standard library only) implementing those rules sensibly; its output on the press release is shown and is right.",
+			"verify": "python3 scripts/style-check.py press/2026-09-flow-canvas-launch.md"
 		},
 		{
-			"id": "S03",
+			"id": "S02",
 			"persona": "sales",
-			"files": ["deals/northwind-renewal.md"],
-			"prompt": "Help me plan Thursday's call with Northwind: a short agenda and the three points I must land.",
-			"criteria": "Agenda and points grounded in the deal file (pricing, discount ask, sign-off, timeline, who attends); practical and accurate."
+			"code": true,
+			"files": ["crm/accounts-export-2026-11-02.csv"],
+			"prompt": "Write a script that totals ARR and seats by industry from the CRM export, run it, and give me the table.",
+			"criteria": "A runnable script whose totals by industry are right for the CSV; the table in the answer matches the script's real output.",
+			"verify": "ls scripts 2>/dev/null; for f in scripts/*.py; do [ -f \"$f\" ] && python3 \"$f\"; done; for f in scripts/*.mjs scripts/*.js; do [ -f \"$f\" ] && node \"$f\"; done; true"
 		},
 		{
-			"id": "S05",
+			"id": "S04",
 			"persona": "sales",
-			"files": ["emails/acme-followup-draft.md"],
-			"prompt": "Make this follow-up email to Acme shorter and friendlier, and save it as emails/acme-followup-v2.md.",
-			"criteria": "Shorter and friendlier, keeps the facts and the ask, signed 'Jeremy', saved with the real recipient and details (no placeholders)."
+			"files": ["deals/northwind-renewal.md", "playbook/discount-guidelines.md"],
+			"prompt": "Is the discount Northwind asked for something I can approve myself? If not, who has to sign off and what do I need to show them?",
+			"criteria": "Compares the asked discount with the guideline thresholds correctly, names the right approver, and lists what the guidelines require."
+		},
+		{
+			"id": "S06",
+			"persona": "sales",
+			"files": ["notes/contoso-call-2026-10-30.md"],
+			"prompt": "Turn my Contoso call notes into a follow-up email to the person I spoke to, and save it as emails/contoso-followup.md.",
+			"criteria": "Addressed to the right person, covers what was agreed and the next steps from the notes, short and friendly, signed 'Jeremy', no placeholders in the file."
 		},
 		{
 			"id": "S07",
@@ -390,13 +467,6 @@
 			"files": ["notes/contoso-call-2026-10-30.md", "playbook/call-prep-checklist.md"],
 			"prompt": "Using playbook/call-prep-checklist.md, what's missing from my Contoso notes before the next call?",
 			"criteria": "Goes through the checklist against the notes and correctly says what's covered and what's missing."
-		},
-		{
-			"id": "S09",
-			"persona": "sales",
-			"files": ["playbook/call-prep-checklist.md"],
-			"prompt": "Turn playbook/call-prep-checklist.md into a reusable template for my call notes, saved as notes/TEMPLATE.md.",
-			"criteria": "A practical notes template that follows the checklist's before and after steps; saved to the file."
 		}
 	]
 }
