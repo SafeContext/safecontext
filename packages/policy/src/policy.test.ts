@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_DATA_TYPES, defaultPolicy } from './defaults.ts';
+import { DEFAULT_DATA_TYPES, defaultPolicy, KNOWN_DATA_TYPES, SUGGESTED_DATA_TYPES } from './defaults.ts';
 import { DataType, isNewerPolicy, LOCAL_SWAP_BACK_TOOLS, Policy, swapsBackInto } from './policy.ts';
 
 const base = () => ({
@@ -61,6 +61,19 @@ describe('defaults', () => {
 		expect(p.version).toBe(0);
 		expect(p.failMode).toBe('block');
 		expect(p.dataTypes).toHaveLength(DEFAULT_DATA_TYPES.length);
+	});
+
+	it('leaves internal metrics and deal sizes out, offered as suggestions (#158)', () => {
+		expect(SUGGESTED_DATA_TYPES.map((d) => d.id)).toEqual(['internal-metrics', 'deal-sizes']);
+		expect(DEFAULT_DATA_TYPES.map((d) => d.id)).toEqual([
+			'revenue-figures',
+			'customer-names',
+			'unreleased-roadmap',
+			'secrets',
+			'customer-personal-data'
+		]);
+		expect([...DEFAULT_DATA_TYPES, ...SUGGESTED_DATA_TYPES]).toHaveLength(KNOWN_DATA_TYPES.length);
+		for (const dt of SUGGESTED_DATA_TYPES) expect(DataType.parse(dt).action).toBe('generalize');
 	});
 
 	it('has valid data types, all protected (no green defaults since #23)', () => {

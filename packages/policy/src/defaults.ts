@@ -12,14 +12,15 @@ export const BUILTIN_DATA_TYPE = {
 } as const;
 
 /**
- * PROPOSED defaults, pending team approval in issue #2. Used to seed new organisations and
- * as the agent's fallback when it has no policy yet.
+ * Every data type Safe Context knows out of the box: the ids tier 1, tier 2 and the ML labels
+ * use (`ml/src/safecontext_ml/dataset/labels.py` mirrors this list). Most are protected by
+ * default (`DEFAULT_DATA_TYPES`); the rest are offered on the dashboard (`SUGGESTED_DATA_TYPES`).
  *
- * Only data types Safe Context protects (yellow or red). There are no green defaults: nothing
+ * Only data types Safe Context protects (yellow or red). There are no green ones: nothing
  * looks for a green type (tier 1 skips `allow` types), so the dashboard no longer offers them
  * (issue #23). The contract still accepts green types, so older policies keep working.
  */
-export const DEFAULT_DATA_TYPES: DataType[] = [
+export const KNOWN_DATA_TYPES: DataType[] = [
 	// Yellow: make it vague
 	{
 		id: 'revenue-figures',
@@ -82,6 +83,21 @@ export const DEFAULT_DATA_TYPES: DataType[] = [
 		action: 'pseudonymize'
 	}
 ];
+
+/**
+ * Known data types that aren't protected by default (#158, decided 3 Dec 2026). Hiding usage
+ * metrics and deal sizes cost Claude the most work in the taste test (it had to reason with
+ * numbers it couldn't see) for the least risk. IT adds one back with one click on the Policy
+ * page, with its known id, so tier 1 finds it as before. Revenue stays protected: for a listed
+ * company, unreleased revenue is inside information.
+ */
+export const SUGGESTED_DATA_TYPE_IDS: readonly string[] = ['internal-metrics', 'deal-sizes'];
+
+/** The known data types a policy starts with. Used to seed new organisations and as the agent's fallback. */
+export const DEFAULT_DATA_TYPES: DataType[] = KNOWN_DATA_TYPES.filter((dt) => !SUGGESTED_DATA_TYPE_IDS.includes(dt.id));
+
+/** Known data types the dashboard offers but a policy doesn't start with (#158). */
+export const SUGGESTED_DATA_TYPES: DataType[] = KNOWN_DATA_TYPES.filter((dt) => SUGGESTED_DATA_TYPE_IDS.includes(dt.id));
 
 /** A valid policy built from the defaults. `version` 0 means "never published". */
 export function defaultPolicy(now: Date = new Date()): Policy {

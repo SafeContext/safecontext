@@ -39,6 +39,16 @@
 		} else say(result.message, false);
 	}
 
+	async function addSuggested(key: string, name: string) {
+		busy = true;
+		const result = await send('addSuggested', { key });
+		busy = false;
+		say(
+			result.ok ? `${name} added. Publish to send it to every device.` : result.message,
+			result.ok
+		);
+	}
+
 	async function discard() {
 		if (!confirm('Discard every change since the last publish? This can’t be undone.')) return;
 		busy = true;
@@ -145,6 +155,36 @@
 		onopen={(t) => (target = t)}
 		onmessage={say}
 	/>
+	{#if data.suggestions.length > 0}
+		<!-- Known data types that aren't hidden by default (#158). -->
+		<div class="mt-5 border-t border-line pt-4" data-testid="suggestions">
+			<h3 class="text-sm font-semibold text-ink">Suggested data types</h3>
+			<p class="mt-1 text-sm text-muted">
+				Not hidden now, so Claude can work with these numbers. Add one if your company needs it
+				hidden, for example unreleased results at a listed company.
+			</p>
+			<ul class="mt-3 flex flex-col gap-2">
+				{#each data.suggestions as s (s.key)}
+					<li class="flex flex-wrap items-center gap-x-3 gap-y-1">
+						{#if data.canEdit}
+							<Button
+								variant="secondary"
+								disabled={busy}
+								onclick={() => addSuggested(s.key, s.name)}
+								aria-label={`Add ${s.name}`}
+							>
+								<Icon name="plus" class="size-4" />
+								{s.name}
+							</Button>
+						{:else}
+							<span class="text-sm font-semibold text-ink">{s.name}</span>
+						{/if}
+						<span class="text-sm text-muted">{s.description}</span>
+					</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
 </Card>
 
 <Card

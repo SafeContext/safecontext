@@ -1,4 +1,4 @@
-"""labels.py must mirror DEFAULT_DATA_TYPES in packages/policy/src/defaults.ts."""
+"""labels.py must mirror KNOWN_DATA_TYPES in packages/policy/src/defaults.ts."""
 
 import re
 from pathlib import Path
@@ -16,7 +16,7 @@ DEFAULTS_TS = Path(__file__).resolve().parents[2] / "packages/policy/src/default
 def parse_defaults() -> list[tuple[str, str, str, str]]:
     src = DEFAULTS_TS.read_text(encoding="utf-8")
     builtin = dict(re.findall(r"(\w+): '([^']+)'", src.split("as const")[0]))
-    body = src.split("DEFAULT_DATA_TYPES: DataType[] = [", 1)[1].split("\n];", 1)[0]
+    body = src.split("KNOWN_DATA_TYPES: DataType[] = [", 1)[1].split("\n];", 1)[0]
     out = []
     for obj in re.findall(r"\{(.*?)\n\t\}", body, re.DOTALL):
         raw_id = re.search(r"id: (?:'([^']+)'|BUILTIN_DATA_TYPE\.(\w+))", obj)
