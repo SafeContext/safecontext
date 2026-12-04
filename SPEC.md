@@ -360,7 +360,8 @@ agent puts real values in place of the placeholders the session's key holds (`re
 hints go too, the spelling as in running text or lowercase in a file name, unknown placeholders
 stay). Only the person's screen changes: Claude, the saved conversation, the swap record and the
 dashboard keep the placeholders. If the person copies a real value into their next prompt, that
-prompt is checked as usual. With `swapBack.display` off the endpoint answers `{}`.
+prompt is checked as usual. What `claude -p` prints (text and stream-json) gets the real values
+too, so a script reading it does as well (decided 4 Dec 2026: fine, the person can open the files). With `swapBack.display` off the endpoint answers `{}`.
 
 **On the dashboard** the Policy page edits the list (#23): the local file tools can be turned
 off, and IT can add tool names or prefixes (`mcp__slack__*`), checked with `SwapBack`. The draft
