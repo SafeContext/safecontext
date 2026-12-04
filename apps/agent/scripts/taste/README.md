@@ -53,10 +53,17 @@ after a run means a new version of the test, with the old result kept on record.
    `verify` command, that command's output in the finished folder (for example the tests passing).
 6. **The judge.** A separate `claude -p` with no tools sees the task, its criteria, the original
    input files, and the two results as "Result 1" and "Result 2". It never learns which run had
-   Safe Context. Each task is judged twice, once in each order. A judge call that fails or gives
-   no verdict is asked once more; if it still gives none, the task is a failure.
-7. **Scoring.** A task is **as good** unless the raw run wins in both orders. A task the raw run
-   wins in both orders is a **loss**:
+   Safe Context. Each task is judged twice, once in each order. It says which result is better, or
+   "same", and, for a winner, by how much (judge version 2, 4 Dec 2026):
+   - **clearly:** the other result misses or gets wrong something the task or its criteria call
+     for, or the person would have to fix or redo part of it before using it;
+   - **slightly:** both do what was asked, and the difference is wording, polish, or something
+     extra the task didn't ask for.
+   A judge call that fails or gives no verdict (a winner without a margin counts as none) is asked
+   once more; if it still gives none, the task is a failure.
+7. **Scoring.** A task is **as good** unless the raw run is **clearly** better in both orders, so
+   results that are close (the raw run slightly better) still pass. The report counts those on
+   their own line. A task the raw run clearly wins in both orders is a **loss**:
    - an **expected cost** if the task is tagged `expectedCost` in `tasks.json` (its result depends
      on a secret value Safe Context must hide, such as whether a key is live). At most 2 tasks may
      carry the tag, and the tags are fixed before any run;
@@ -94,8 +101,10 @@ run waits and tries that task again every 15 minutes (`--on-limit wait`, `--wait
 stops (`--on-limit stop`). A session cut off by the limit is started again from scratch, never scored.
 Only Claude Code's own error output counts as a limit, never Claude's text. After 12 hours of
 waiting on one task (`--max-waits`), the run stops as with `--on-limit stop`.
-`progress.json` records the session model, judge model, `--ref` and whether it was a dry run, and a
-run with other settings refuses that folder. `--rejudge` may use another judge model. A folder from
+`progress.json` records the session model, judge model and judge version, `--ref` and whether it
+was a dry run, and a run with other settings refuses that folder. `--rejudge` may use another judge
+model or version; it writes its verdicts over the folder's, so copy the folder first to keep the
+old ones. A folder from
 the first version of the runner (`results.json`, no `progress.json`) can still be judged again
 with `--rejudge`.
 
