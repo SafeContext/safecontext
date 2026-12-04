@@ -51,6 +51,13 @@ const judgeModel = flag('--judge-model', model)!;
 const concurrency = Number(flag('--concurrency', '1'));
 const onLimit = flag('--on-limit', 'wait') as 'wait' | 'stop';
 const waitMs = Number(flag('--wait-minutes', '15')) * 60_000;
+/** Waits in a row for one task before the run stops as with --on-limit stop (default: 12 hours). */
+const maxWaits = Number(flag('--max-waits', String(Math.ceil((12 * 60 * 60_000) / waitMs))));
+if (!Number.isInteger(concurrency) || concurrency < 1)
+	throw new Error('--concurrency must be a whole number, 1 or more');
+if (onLimit !== 'wait' && onLimit !== 'stop') throw new Error('--on-limit must be wait or stop');
+if (!Number.isFinite(waitMs) || waitMs <= 0) throw new Error('--wait-minutes must be a positive number');
+if (!Number.isInteger(maxWaits) || maxWaits < 0) throw new Error('--max-waits must be a whole number, 0 or more');
 const claudeBin = flag('--claude', 'claude')!;
 const macrohard = flag('--macrohard', join(homedir(), 'github/MacroHard'))!;
 const ref = flag('--ref', 'origin/main')!;
@@ -325,7 +332,11 @@ const ALLOWED_TOOLS = [
 class UsageLimit extends Error {}
 const LIMIT =
 	/usage limit|hit your [a-z ]{0,20}limit|limit resets|resets? (at|in) \d|rate.?limit|billing_error|spend limit/i;
-/** Only for calls that failed: a task's own answer may well talk about rate limits. */
+/**
+ * Only for calls that failed, and only on what Claude Code itself says: its error output, the
+ * result event and its own system events. Never Claude's messages or tool results: a task's
+ * own answer, or a file it read, may well talk about rate limits.
+ */
 function limitIn(text: string): void {
 	const m = LIMIT.exec(text);
 	if (m)
@@ -390,7 +401,9 @@ async function session(task: Task, folder: string, plugin: string | undefined): 
 	});
 	const result = events.find((e) => e.type === 'result');
 	if (!result) {
-		limitIn(`${err}\n${out}`);
+		const notJson = out.split('\n').filter((l) => !l.trim().startsWith('{'));
+		const own = events.filter((e) => e.type !== 'assistant' && e.type !== 'user' && e.type !== 'stream_event');
+		limitIn([err, ...notJson, ...own.map((e) => JSON.stringify(e))].join('\n'));
 		throw new Error(`claude exited ${code} without a result: ${err.slice(0, 300)}`);
 	}
 	if (result.is_error === true || code !== 0) limitIn(`${String(result.result ?? '')}\n${err}`);
@@ -581,7 +594,8 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 				continue;
 			}
 			if (res.code !== 0) {
-				limitIn(`${res.err}\n${res.out}`);
+				// The judge's answer can quote results that talk about rate limits; a limit notice is one short line.
+				limitIn(res.out.length < 300 && !res.out.includes('"better"') ? `${res.err}\n${res.out}` : res.err);
 				why = `claude exited ${res.code}: ${res.err.trim().slice(0, 120)}`;
 				continue;
 			}
@@ -697,10 +711,48 @@ interface Done {
 	safe: RunResult;
 	verdicts: Verdict[];
 }
+/** Results are only reused under the same sessions: model, MacroHard ref, dry run or not. */
+interface Settings {
+	model: string;
+	judgeModel: string;
+	ref: string;
+	dryRun: boolean;
+}
+const settings: Settings = { model, judgeModel, ref, dryRun };
 const progressFile = join(keepDir, 'progress.json');
-const progress: Record<string, Done> = existsSync(progressFile)
-	? (JSON.parse(readFileSync(progressFile, 'utf8')) as Record<string, Done>)
-	: {};
+const progress = loadProgress();
+
+function loadProgress(): Record<string, Done> {
+	if (!existsSync(progressFile)) {
+		// A run kept by the first version: sessions only, in results.json, judged again with --rejudge.
+		const legacy = join(keepDir, 'results.json');
+		if (!rejudgeDir || !existsSync(legacy)) return {};
+		const results = JSON.parse(readFileSync(legacy, 'utf8')) as RunResult[];
+		const done: Record<string, Done> = {};
+		for (const raw of results.filter((r) => r.side === 'raw')) {
+			const safe = results.find((r) => r.task === raw.task && r.side === 'safe');
+			if (safe) done[raw.task] = { raw, safe, verdicts: [] };
+		}
+		console.error(`Read ${Object.keys(done).length} tasks' sessions from results.json (made before progress.json)`);
+		return done;
+	}
+	const saved = JSON.parse(readFileSync(progressFile, 'utf8')) as Record<string, unknown>;
+	if (!('settings' in saved && 'tasks' in saved)) {
+		console.error(`${progressFile} doesn't say which settings made it (an older runner); reusing it as is`);
+		return saved as Record<string, Done>;
+	}
+	const before = saved['settings'] as Settings;
+	// --rejudge exists to judge kept sessions again, so a different judge model is fine there.
+	const keys: (keyof Settings)[] = ['model', 'ref', 'dryRun', ...(rejudgeDir ? [] : (['judgeModel'] as const))];
+	const changed = keys.filter((k) => before[k] !== settings[k]);
+	if (changed.length) {
+		console.error(
+			`${progressFile} was made with ${changed.map((k) => `${k} ${JSON.stringify(before[k])} (now ${JSON.stringify(settings[k])})`).join(', ')}. Use another --keep folder, or the same settings.`
+		);
+		process.exit(1);
+	}
+	return saved['tasks'] as Record<string, Done>;
+}
 const agent = await startAgent();
 let scored: Scored[] = [];
 let stoppedAtLimit = false;
@@ -714,7 +766,7 @@ try {
 	}
 	const score = (): Scored[] =>
 		tasks
-			.filter((t) => progress[t.id])
+			.filter((t) => progress[t.id]?.verdicts.length)
 			.map((t) => {
 				const { raw, safe, verdicts } = progress[t.id]!;
 				return {
@@ -728,7 +780,7 @@ try {
 			});
 	scored = score(); // tasks finished in an earlier run count in this report too
 	const save = () => {
-		writeFileSync(progressFile, JSON.stringify(progress, null, 2));
+		writeFileSync(progressFile, JSON.stringify({ settings, tasks: progress }, null, 2));
 		scored = score();
 		mkdirSync(dirname(outFile), { recursive: true });
 		writeFileSync(outFile, report(scored, problems));
@@ -740,7 +792,7 @@ try {
 		if (!earlier && rejudgeDir) return console.error(`${t.id}: no kept runs to judge, skipped`);
 		let raw = earlier?.raw;
 		let safe = earlier?.safe;
-		for (;;) {
+		for (let waits = 0; ; waits++) {
 			try {
 				raw ??= await runOne(t, 'raw', agent);
 				safe ??= await runOne(t, 'safe', agent);
@@ -753,6 +805,7 @@ try {
 				return;
 			} catch (e) {
 				if (!(e instanceof UsageLimit) || onLimit === 'stop') throw e;
+				if (waits >= maxWaits) throw new UsageLimit(`${e.message}; still there after ${maxWaits} waits`);
 				const at = new Date(Date.now() + waitMs).toLocaleTimeString();
 				console.error(`${new Date().toLocaleTimeString()} usage limit (${e.message}); trying ${t.id} again at ${at}`);
 				await new Promise((r) => setTimeout(r, waitMs));
