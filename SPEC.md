@@ -212,7 +212,11 @@ names (staff, customers, chat handles, public datasets' name and user name entit
 spans. Its label for that type is "email, phone, address, card or id number" (`labels.json`),
 not the type's name. To protect specific people, IT lists their names on a term list under any
 data type (tier 0). When spans of two data types overlap, the stricter type in the policy wins
-(red over yellow over green, then action), whichever tier found them.
+(red over yellow over green, then action), whichever tier found them. One exception: a term list
+decides the type of its own words. A tier 1 or 2 span that lies within a term-list match is
+dropped, so a listed customer name stays a customer name even if tier 1 calls it unreleased roadmap
+(taste test S03). A model span that reaches beyond the listed word still follows the stricter-wins
+rule.
 
 **Tier 1 as built (#13, #15).**
 - **Model:** `urchade/gliner_small-v2.1` (Apache-2.0), fine-tuned on our train split. Chosen in

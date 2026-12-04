@@ -16,7 +16,9 @@ class Timeout extends Error {}
 
 /**
  * Runs the tiers in order within one time budget and merges their spans per text. Where spans
- * of two data types overlap, the stricter data type in the policy wins (`strictness`).
+ * of two data types overlap, the stricter data type in the policy wins (`strictness`), except
+ * that IT's term lists decide the type of their own words: a tier 1 or 2 span that lies inside a
+ * term-list match adds nothing (`listDecides`).
  * Any tier error, or running out of budget, returns `ok: false`. The caller then follows the
  * policy's fail mode. It never throws.
  */
@@ -61,7 +63,9 @@ export function createClassifier({ tiers, budgetMs, now = () => performance.now(
 							for (const s of f) if (s.source === 'rule' || s.source === 'list') protectedSpans[i]!.push(s);
 						}
 						spans = spans.map((existing, i) =>
-							found[i]!.length === 0 ? existing : mergeSpans([...existing, ...found[i]!], rank)
+							found[i]!.length === 0
+								? existing
+								: mergeSpans(listDecides([...existing, ...found[i]!], protectedSpans[i]!), rank)
 						);
 						if (tier.clear) {
 							const left = deadline - now();
@@ -99,6 +103,19 @@ export function createClassifier({ tiers, budgetMs, now = () => performance.now(
 			}
 		}
 	};
+}
+
+/**
+ * IT's term list decides the data type of the words on it. A model (tagger) span that lies
+ * within a term-list match is dropped, so it can't make the listed word stricter: "Northwind" on
+ * the customer list stays a customer name even if tier 1 calls it unreleased roadmap. A model span
+ * that reaches beyond the listed word ("Northwind's Atlas launch on 3 March") is kept, and the
+ * stricter type wins the overlap as usual.
+ */
+function listDecides(spans: Span[], protectedSpans: readonly Span[]): Span[] {
+	const lists = protectedSpans.filter((p) => p.source === 'list');
+	if (lists.length === 0) return spans;
+	return spans.filter((s) => s.source !== 'tagger' || !lists.some((l) => l.start <= s.start && s.end <= l.end));
 }
 
 const spanKey = (s: Span) => `${s.start}:${s.end}:${s.dataTypeId}`;

@@ -31,29 +31,63 @@ describe('createClassifier', () => {
 
 	// Issue #78: where two data types overlap, the stricter one in the policy wins.
 	it('lets the stricter data type win an overlap, whatever the confidence or tier order', async () => {
-		const listed = policyWith({ lists: [{ dataTypeId: 'customer-names', terms: ['Jane Doe'] }] }); // yellow
-		const tagger = fakeTier({
-			id: 'tier1',
-			spans: (texts) =>
-				texts.map(() => [
-					{ start: 4, end: 12, dataTypeId: 'customer-personal-data', source: 'tagger', confidence: 0.7 }
-				])
-		});
-		const text = 'Ask Jane Doe today';
+		const span = (dataTypeId: string, confidence: number) =>
+			fakeTier({
+				id: dataTypeId,
+				spans: (texts) => texts.map(() => [{ start: 4, end: 12, dataTypeId, source: 'tagger', confidence }])
+			});
+		const yellow = span('customer-names', 0.9);
+		const stricter = span('customer-personal-data', 0.7);
 		for (const tiers of [
-			[createTier0({ policyDetectors: termListDetectors }), tagger],
-			[tagger, createTier0({ policyDetectors: termListDetectors })]
+			[yellow, stricter],
+			[stricter, yellow]
 		]) {
-			const result = await createClassifier({ tiers, budgetMs: 1_000 }).classify([text], listed);
+			const result = await createClassifier({ tiers, budgetMs: 1_000 }).classify(['Ask Jane Doe today'], policy);
 			expect(result.ok && result.spans[0]).toEqual([
 				{ start: 4, end: 12, dataTypeId: 'customer-personal-data', source: 'tagger', confidence: 0.7 }
 			]);
 		}
-		// The confidence-1 list match only wins when it is the stricter type.
-		const redList = policyWith({ lists: [{ dataTypeId: 'unreleased-roadmap', terms: ['Jane Doe'] }] });
-		const tiers = [createTier0({ policyDetectors: termListDetectors }), tagger];
-		const result = await createClassifier({ tiers, budgetMs: 1_000 }).classify([text], redList);
-		expect(result.ok && result.spans[0]!.map((s) => s.dataTypeId)).toEqual(['unreleased-roadmap']);
+	});
+
+	// S03 in the taste test: tier 1 called "Northwind" unreleased roadmap (red, blocked) though IT
+	// lists it as a customer name (yellow). The list decides the type of its own words.
+	it("lets a term list decide its own words' data type, whatever the model says or the tier order", async () => {
+		const listed = policyWith({ lists: [{ dataTypeId: 'customer-names', terms: ['Northwind'] }] }); // yellow
+		const text = 'Plan the call with Northwind on Thursday';
+		const at = text.indexOf('Northwind');
+		const redTagger = (start: number, end: number) =>
+			fakeTier({
+				id: 'tier1',
+				spans: (texts) =>
+					texts.map(() => [{ start, end, dataTypeId: 'unreleased-roadmap', source: 'tagger', confidence: 0.9 }])
+			});
+		const tier0 = createTier0({ policyDetectors: termListDetectors });
+		for (const tiers of [
+			[tier0, redTagger(at, at + 9)],
+			[redTagger(at, at + 9), tier0]
+		]) {
+			const result = await createClassifier({ tiers, budgetMs: 1_000 }).classify([text], listed);
+			expect(result.ok && result.spans[0]).toEqual([
+				{ start: at, end: at + 9, dataTypeId: 'customer-names', source: 'list', confidence: 1 }
+			]);
+		}
+		// A model span reaching beyond the listed word still wins the overlap when it is stricter.
+		const wide = await createClassifier({ tiers: [tier0, redTagger(at, text.length)], budgetMs: 1_000 }).classify(
+			[text],
+			listed
+		);
+		expect(wide.ok && wide.spans[0]).toEqual([
+			{ start: at, end: text.length, dataTypeId: 'unreleased-roadmap', source: 'tagger', confidence: 0.9 }
+		]);
+		// And a stricter list type still wins over a looser model label.
+		const redList = policyWith({ lists: [{ dataTypeId: 'unreleased-roadmap', terms: ['Northwind'] }] });
+		const yellowTagger = fakeTier({
+			id: 'tier1',
+			spans: (texts) =>
+				texts.map(() => [{ start: at, end: at + 9, dataTypeId: 'customer-names', source: 'tagger', confidence: 0.9 }])
+		});
+		const red = await createClassifier({ tiers: [tier0, yellowTagger], budgetMs: 1_000 }).classify([text], redList);
+		expect(red.ok && red.spans[0]!.map((s) => s.dataTypeId)).toEqual(['unreleased-roadmap']);
 	});
 
 	it('skips a tier when shouldRun says no, and passes it the spans so far', async () => {
