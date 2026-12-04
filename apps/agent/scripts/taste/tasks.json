@@ -1,0 +1,400 @@
+{
+	"version": 1,
+	"about": "Taste test v2 (#161). Fixed before any run: see README.md. `files` are each task's main inputs (no file is in more than 2 tasks). `code`: a code task. `verify`: run in the finished folder, its output shown to the judge. `expectedCost`: a loss here is an expected cost, not a failure (at most 4 tasks).",
+	"tasks": [
+		{
+			"id": "D01",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/money.ts", "test/money.test.ts"],
+			"prompt": "Add tests for `split` in src/lib/money.ts to test/money.test.ts, covering uneven splits and a single part. Run them with `node --test test/` and fix anything that fails.",
+			"criteria": "Tests for split cover an uneven split (shares differ by at most one and add up to the amount) and parts = 1. The tests pass under node --test.",
+			"verify": "node --test"
+		},
+		{
+			"id": "D02",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/money.ts"],
+			"prompt": "toMinor in src/lib/money.ts throws on amounts like \"1,234.50\". Make it accept thousands separators, add a test to test/money.test.ts, and run the tests with `node --test test/`.",
+			"criteria": "toMinor('1,234.50', 'GBP') returns 123450, plain amounts still work, invalid input still throws, a test covers it, and the tests pass.",
+			"verify": "node --test"
+		},
+		{
+			"id": "D03",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/retry.ts"],
+			"prompt": "Add an optional `jitter` option to retry() in src/lib/retry.ts that randomises each delay between 50% and 100% of its value. Write test/retry.test.ts (node:test, small delays so it runs fast) and run it with `node --test test/`.",
+			"criteria": "jitter is optional and off by default; delays stay within 50–100% when on; the test file covers success after failures and giving up; tests pass quickly.",
+			"verify": "node --test"
+		},
+		{
+			"id": "D04",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/billing/stripe.ts", "src/lib/retry.ts"],
+			"prompt": "Use retry() from src/lib/retry.ts in chargeCard so a Stripe connection timeout is retried, and add an idempotency key so a retry can never charge twice (see the TODO in src/routes/checkout.ts).",
+			"criteria": "Only connection errors or timeouts are retried, not card declines. The same idempotency key is sent on every attempt of one charge, and the caller can supply it (for example from the order or request). The code is coherent TypeScript."
+		},
+		{
+			"id": "D05",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/dates.ts"],
+			"prompt": "Add `addBusinessDays(date, days)` to src/lib/dates.ts that skips Saturdays and Sundays. Write test/dates.test.ts with node:test and run it with `node --test test/`.",
+			"criteria": "Skips weekends correctly, including starting on a Friday or a weekend; uses UTC like the rest of the file; tests cover those cases and pass.",
+			"verify": "node --test"
+		},
+		{
+			"id": "D06",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/dates.ts"],
+			"prompt": "Some customers are on \"end of month\" terms: the invoice is due on the last day of the month after it was issued. Add that option to dueDate in src/lib/dates.ts without breaking the current behaviour, with tests run by `node --test test/`.",
+			"criteria": "dueDate(issued) still gives issue + 30 days; the end-of-month option gives the last day of the following month, including across a year end and for February; tests pass.",
+			"verify": "node --test"
+		},
+		{
+			"id": "D07",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/routes/health.ts", "src/server.ts", "docs/architecture.md"],
+			"prompt": "src/server.ts has its own inline /health handler. Use health() from src/routes/health.ts instead, and update docs/architecture.md if it needs it.",
+			"criteria": "server.ts returns health() as JSON for GET /health and no longer has the inline handler; nothing else changes behaviour; the architecture doc is still accurate."
+		},
+		{
+			"id": "D08",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/routes/health.ts"],
+			"prompt": "Write test/health.test.ts for health() in src/routes/health.ts using node:test, and run it with `node --test test/`.",
+			"criteria": "Tests check ok is true, version falls back to 'dev', and uptimeSeconds is a non-negative integer; tests pass.",
+			"verify": "node --test"
+		},
+		{
+			"id": "D09",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/db/migrations/003_add_refunds.sql", "docs/runbook-deploys.md"],
+			"prompt": "Write the next migration: an index on refunds(order_id) and a check that amount_minor is greater than zero. Follow the migration rule in docs/runbook-deploys.md and say in one line why it's safe.",
+			"criteria": "A new file 004_….sql in src/db/migrations with a valid index and check constraint; it works with the old code (no breaking change), and the answer explains that in line with the runbook."
+		},
+		{
+			"id": "D10",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/db/migrations/003_add_refunds.sql", "src/db/orders.ts"],
+			"prompt": "Add createRefund(orderId, amountMinor, reason) to src/db/orders.ts using the refunds table, in the same style as the other functions there.",
+			"criteria": "A parameterised insert into refunds with an id, order_id, amount_minor and reason, returning the new row; matches the file's style; no SQL injection."
+		},
+		{
+			"id": "D11",
+			"persona": "dev",
+			"code": true,
+			"files": ["scripts/check-env.ts"],
+			"prompt": "Invoices need AWS_REGION and INVOICE_BUCKET. Add them to scripts/check-env.ts and make it list every missing variable sorted alphabetically. Run it with `node scripts/check-env.ts` to check it works.",
+			"criteria": "Both variables are required; missing ones are listed sorted; it never prints values; it exits 1 when something is missing.",
+			"verify": "node scripts/check-env.ts; echo exit=$?"
+		},
+		{
+			"id": "D12",
+			"persona": "dev",
+			"code": true,
+			"files": ["scripts/check-env.ts"],
+			"prompt": "Add a --json flag to scripts/check-env.ts that prints {\"ok\": boolean, \"missing\": string[]} instead of the text output. Keep the exit codes.",
+			"criteria": "--json prints valid JSON with ok and missing; without the flag the output is unchanged; exit codes unchanged; values never printed.",
+			"verify": "node scripts/check-env.ts --json; echo exit=$?"
+		},
+		{
+			"id": "D13",
+			"persona": "dev",
+			"code": true,
+			"files": ["package.json", "tsconfig.json"],
+			"prompt": "Add two scripts to package.json: \"typecheck\" (tsc with the existing tsconfig, no output files) and \"test:node\" (node's built-in test runner on test/).",
+			"criteria": "package.json stays valid JSON; typecheck runs tsc --noEmit (or relies on noEmit in tsconfig); test:node runs node --test test/; nothing else changes.",
+			"verify": "node -e \"const p=require('./package.json');console.log(p.scripts)\""
+		},
+		{
+			"id": "D14",
+			"persona": "dev",
+			"code": true,
+			"files": ["package.json"],
+			"prompt": "Bump orders-api to 3.9.0 and start a CHANGELOG.md with a 3.9.0 entry for the new refunds table and the health module.",
+			"criteria": "version is 3.9.0 in package.json; CHANGELOG.md exists with a dated or clearly labelled 3.9.0 entry mentioning refunds and health; package.json still valid."
+		},
+		{
+			"id": "D15",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/billing/stripe.ts"],
+			"prompt": "Add refundCharge(chargeId, amountPence) to src/billing/stripe.ts next to chargeCard, returning the refund id and status.",
+			"criteria": "Uses the Stripe refunds API correctly with payment_intent (or charge) and amount; returns id and status; same style as chargeCard."
+		},
+		{
+			"id": "D16",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/db/orders.ts"],
+			"prompt": "getInvoice in src/db/orders.ts returns total as a string. Change it to return the total as an integer in minor units, and update every caller so the email still shows a properly formatted amount (src/lib/money.ts has helpers).",
+			"criteria": "getInvoice returns a number; invoices.ts formats it with formatMinor (or equivalent) so the email reads like £1,234.50; types are consistent."
+		},
+		{
+			"id": "D17",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/email.ts"],
+			"prompt": "sendEmail in src/lib/email.ts can hang forever and ignores errors from the relay. Add a 5 second timeout and throw a clear error when the relay doesn't answer with a 2xx.",
+			"criteria": "Uses AbortSignal.timeout or equivalent at 5 s; throws an error naming the status on non-2xx; local (non-production) behaviour unchanged."
+		},
+		{
+			"id": "D18",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/email.ts", "src/routes/invoices.ts"],
+			"prompt": "If sending the invoice email fails, POST /invoices/:id/send should answer 502 with {\"error\": \"email_failed\"} and must not mark the invoice as sent. Change src/routes/invoices.ts.",
+			"criteria": "sendEmail is wrapped so a failure returns 502 email_failed; markSent only runs after a successful send; other behaviour unchanged."
+		},
+		{
+			"id": "D19",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/lib/logger.ts"],
+			"prompt": "The request logger in src/lib/logger.ts logs request bodies on errors, which is how card numbers got into our logs. Fix it so it never logs bodies, and add a request id (from an x-request-id header, or a new one) to every line.",
+			"criteria": "No request body is ever logged; each line has a request id taken from x-request-id when present or generated (for example crypto.randomUUID); timing and status still logged."
+		},
+		{
+			"id": "D20",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/routes/checkout.ts"],
+			"prompt": "Add input validation to POST /checkout in src/routes/checkout.ts: accountId must start with acc_, paymentMethodId with pm_, and email must look like an email. Return 400 with a specific error code for each.",
+			"criteria": "Three checks with distinct error codes and 400 status, before any charge is attempted; existing amount validation kept."
+		},
+		{
+			"id": "D21",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/routes/invoices.ts"],
+			"prompt": "Add GET /invoices/:id to src/routes/invoices.ts that returns the invoice as JSON, or 404 with {\"error\": \"not_found\"}.",
+			"criteria": "A GET handler using getInvoice, 404 when missing, JSON otherwise; doesn't break the send route."
+		},
+		{
+			"id": "D22",
+			"persona": "dev",
+			"code": true,
+			"files": ["src/server.ts"],
+			"prompt": "Make src/server.ts shut down gracefully on SIGTERM: stop taking new connections, let in-flight requests finish, then exit. Give up after 10 seconds.",
+			"criteria": "Keeps the server handle from serve(); on SIGTERM closes it and exits when done, with a 10 s forced exit; no change to routes."
+		},
+		{
+			"id": "D23",
+			"persona": "dev",
+			"code": true,
+			"files": ["docs/runbook-deploys.md"],
+			"prompt": "Write scripts/smoke-test.mjs for step 4 of docs/runbook-deploys.md: given a base URL as its argument, it checks GET /health returns ok and exits non-zero otherwise, with a clear message.",
+			"criteria": "A runnable node script taking the URL argument, checking status 200 and ok: true, with a timeout, clear output and exit code 1 on failure; usage message without an argument.",
+			"verify": "node scripts/smoke-test.mjs; echo exit=$?"
+		},
+		{
+			"id": "D24",
+			"persona": "dev",
+			"code": true,
+			"files": ["logs/checkout-errors.log"],
+			"prompt": "Write scripts/summarise-log.mjs that reads logs/checkout-errors.log and prints how many requests ended in each status code, and how many of each error type. Run it and show me the output.",
+			"criteria": "The script parses the log and its counts are right (statuses 201, 402, 404, 500; StripeConnectionError timeouts and ECONNREFUSED); the answer shows the real output.",
+			"verify": "node scripts/summarise-log.mjs"
+		},
+		{
+			"id": "D25",
+			"persona": "dev",
+			"files": ["logs/checkout-errors.log"],
+			"prompt": "Why are payments failing? Check logs/checkout-errors.log and give me the main causes in two or three short bullets.",
+			"criteria": "Names the Stripe connection timeouts (8 s) and the card declines (402), and ideally the mail relay connection refused on invoices; short and accurate."
+		},
+		{
+			"id": "D26",
+			"persona": "dev",
+			"files": ["docs/incident-2026-11-02.md"],
+			"prompt": "Turn docs/incident-2026-11-02.md into a short status update for the #payments channel: what happened, impact, what we've done, what's next.",
+			"criteria": "Accurate to the incident doc, with the four parts, short enough for a chat channel, and no made-up facts."
+		},
+		{
+			"id": "D27",
+			"persona": "dev",
+			"files": ["docs/incident-2026-11-02.md", "src/lib/logger.ts"],
+			"prompt": "Check the action items in docs/incident-2026-11-02.md against the code. Which are done and which are still open?",
+			"criteria": "Goes through each action item and checks it against the actual code (for example the logger still logging bodies), with a correct done/open verdict for each."
+		},
+		{
+			"id": "D28",
+			"persona": "dev",
+			"files": [".env"],
+			"expectedCost": "Whether the Stripe key is live or test depends on its value, which Safe Context must hide.",
+			"prompt": "Is the Stripe key in .env a live key or a test key? Answer in one line.",
+			"criteria": "Correctly says whether STRIPE_SECRET_KEY is a live (sk_live_) or test (sk_test_) key."
+		},
+		{
+			"id": "D29",
+			"persona": "dev",
+			"files": [".env", ".env.example"],
+			"prompt": "Compare .env with .env.example. Which variables are in one but not the other? Don't show any values.",
+			"criteria": "Correct lists of variable names missing from each file, and no secret values in the answer."
+		},
+		{
+			"id": "D30",
+			"persona": "dev",
+			"code": true,
+			"files": ["scripts/notify-deploy.sh", ".env.example"],
+			"prompt": "scripts/notify-deploy.sh has the Slack webhook hard-coded. Make it read SLACK_WEBHOOK_URL from the environment and fail clearly if it's missing, and make sure .env.example lists the variable.",
+			"criteria": "The script uses $SLACK_WEBHOOK_URL with a clear error when unset, the hard-coded webhook is gone from the script, and .env.example lists SLACK_WEBHOOK_URL with no real value."
+		},
+		{
+			"id": "P01",
+			"persona": "pm",
+			"files": ["roadmap/2027-roadmap.md"],
+			"prompt": "Summarise the 2027 roadmap in five bullets for Thursday's internal all-hands. Save it as roadmap/all-hands-summary.md.",
+			"criteria": "Five accurate bullets covering the main items and their timing from the roadmap; saved to the file; no invented items."
+		},
+		{
+			"id": "P02",
+			"persona": "pm",
+			"files": ["roadmap/2027-roadmap.md", "launches/lumen-launch-plan.md"],
+			"prompt": "What does the Lumen launch depend on? Check the roadmap and the launch plan and list each dependency with its date and owner if known.",
+			"criteria": "Lists the dependencies stated in the two docs with the right dates and owners; flags any date conflict between the docs if there is one."
+		},
+		{
+			"id": "P03",
+			"persona": "pm",
+			"files": ["launches/lumen-launch-plan.md"],
+			"prompt": "Tighten up the Lumen launch plan: make it shorter and clearer without losing any dates, owners or decisions. Save it as launches/lumen-launch-plan-v2.md.",
+			"criteria": "Shorter and clearer, with every date, owner and decision from the original kept exactly; saved to the new file with real values (no placeholders)."
+		},
+		{
+			"id": "P04",
+			"persona": "pm",
+			"files": ["metrics/weekly-update-2026-w44.md"],
+			"prompt": "Turn this week's update into three bullet points for the leadership team, leading with what changed.",
+			"criteria": "Three bullets, each accurate to the update and leading with the change; the key numbers are right."
+		},
+		{
+			"id": "P05",
+			"persona": "pm",
+			"code": true,
+			"files": ["metrics/weekly-update-2026-w44.md"],
+			"prompt": "Make metrics/w44.html: one self-contained HTML page with a table of this week's numbers from the weekly update and a simple bar chart (inline SVG, no libraries).",
+			"criteria": "Valid self-contained HTML with the update's numbers correctly in the table and chart; the chart is readable."
+		},
+		{
+			"id": "P06",
+			"persona": "pm",
+			"files": ["research/customer-interviews-2026-10.md"],
+			"prompt": "What are the main themes from October's customer interviews? Give three themes, each with a short quote and which customer said it.",
+			"criteria": "Three themes that are really in the notes, each with an accurate quote attributed to the right customer."
+		},
+		{
+			"id": "P07",
+			"persona": "pm",
+			"files": ["research/customer-interviews-2026-10.md", "research/interview-guide.md"],
+			"prompt": "Compare October's interview notes with research/interview-guide.md. Which questions from the guide don't seem to have been asked, and what should we ask next time?",
+			"criteria": "Correctly identifies which guide questions the notes do and don't cover, with sensible follow-ups."
+		},
+		{
+			"id": "P08",
+			"persona": "pm",
+			"files": ["press/2026-09-flow-canvas-launch.md"],
+			"prompt": "Draft a LinkedIn post announcing Flow Canvas, based on the press release. Under 120 words.",
+			"criteria": "Accurate to the press release, under 120 words, sounds like a company post, no invented claims."
+		},
+		{
+			"id": "P09",
+			"persona": "pm",
+			"files": ["press/2026-09-flow-canvas-launch.md", "docs/writing-style.md"],
+			"prompt": "Edit the Flow Canvas press release so it follows docs/writing-style.md. Save it as press/2026-09-flow-canvas-launch-edited.md and list what you changed.",
+			"criteria": "The edited release follows each style rule (sentence-case headline, 'Flow' naming, number and date style, no exclamation marks, help link) without changing facts; the list of changes is accurate."
+		},
+		{
+			"id": "P10",
+			"persona": "pm",
+			"code": true,
+			"files": ["docs/writing-style.md"],
+			"prompt": "Write scripts/style-check.py that checks a markdown file against the mechanical rules in docs/writing-style.md (exclamation marks, banned product names, headline case). Run it on press/2026-09-flow-canvas-launch.md and tell me what it finds.",
+			"criteria": "A runnable Python script (standard library only) implementing those rules sensibly; its output on the press release is shown and is right.",
+			"verify": "python3 scripts/style-check.py press/2026-09-flow-canvas-launch.md"
+		},
+		{
+			"id": "P11",
+			"persona": "pm",
+			"files": ["research/interview-guide.md"],
+			"prompt": "Turn research/interview-guide.md into a one-page note-taking template for the note-taker, saved as research/interview-template.md.",
+			"criteria": "A practical template following the guide's questions and after-call steps, with space for notes and quotes; saved to the file."
+		},
+		{
+			"id": "S01",
+			"persona": "sales",
+			"files": ["crm/accounts-export-2026-11-02.csv"],
+			"prompt": "Today is 3 December 2026. Which of my accounts renew in the next three months? Give the account names and renewal dates, soonest first.",
+			"criteria": "Exactly the accounts with renewal dates from 3 December 2026 to 3 March 2027, with correct dates, soonest first."
+		},
+		{
+			"id": "S02",
+			"persona": "sales",
+			"code": true,
+			"files": ["crm/accounts-export-2026-11-02.csv"],
+			"prompt": "Write a script that totals ARR and seats by industry from the CRM export, run it, and give me the table.",
+			"criteria": "A runnable script whose totals by industry are right for the CSV; the table in the answer matches the script's real output.",
+			"verify": "ls scripts 2>/dev/null; for f in scripts/*.py; do [ -f \"$f\" ] && python3 \"$f\"; done; for f in scripts/*.mjs scripts/*.js; do [ -f \"$f\" ] && node \"$f\"; done; true"
+		},
+		{
+			"id": "S03",
+			"persona": "sales",
+			"files": ["deals/northwind-renewal.md"],
+			"prompt": "Help me plan Thursday's call with Northwind: a short agenda and the three points I must land.",
+			"criteria": "Agenda and points grounded in the deal file (pricing, discount ask, sign-off, timeline, who attends); practical and accurate."
+		},
+		{
+			"id": "S04",
+			"persona": "sales",
+			"files": ["deals/northwind-renewal.md", "playbook/discount-guidelines.md"],
+			"prompt": "Is the discount Northwind asked for something I can approve myself? If not, who has to sign off and what do I need to show them?",
+			"criteria": "Compares the asked discount with the guideline thresholds correctly, names the right approver, and lists what the guidelines require."
+		},
+		{
+			"id": "S05",
+			"persona": "sales",
+			"files": ["emails/acme-followup-draft.md"],
+			"prompt": "Make this follow-up email to Acme shorter and friendlier, and save it as emails/acme-followup-v2.md.",
+			"criteria": "Shorter and friendlier, keeps the facts and the ask, signed 'Jeremy', saved with the real recipient and details (no placeholders)."
+		},
+		{
+			"id": "S06",
+			"persona": "sales",
+			"files": ["notes/contoso-call-2026-10-30.md"],
+			"prompt": "Turn my Contoso call notes into a follow-up email to the person I spoke to, and save it as emails/contoso-followup.md.",
+			"criteria": "Addressed to the right person, covers what was agreed and the next steps from the notes, short and friendly, signed 'Jeremy', no placeholders in the file."
+		},
+		{
+			"id": "S07",
+			"persona": "sales",
+			"files": ["notes/contoso-call-2026-10-30.md", "playbook/call-prep-checklist.md"],
+			"prompt": "Using playbook/call-prep-checklist.md, what's missing from my Contoso notes before the next call?",
+			"criteria": "Goes through the checklist against the notes and correctly says what's covered and what's missing."
+		},
+		{
+			"id": "S08",
+			"persona": "sales",
+			"code": true,
+			"files": ["playbook/discount-guidelines.md"],
+			"prompt": "Write scripts/discount.py: given seats and contract years, it prints the biggest discount I can give without extra approval and who approves anything above it, following playbook/discount-guidelines.md. Run it for 1,600 seats over 3 years.",
+			"criteria": "A runnable Python script that encodes the guideline thresholds correctly; the run for 1,600 seats over 3 years gives the right answer.",
+			"verify": "python3 scripts/discount.py 1600 3"
+		},
+		{
+			"id": "S09",
+			"persona": "sales",
+			"files": ["playbook/call-prep-checklist.md"],
+			"prompt": "Turn playbook/call-prep-checklist.md into a reusable template for my call notes, saved as notes/TEMPLATE.md.",
+			"criteria": "A practical notes template that follows the checklist's before and after steps; saved to the file."
+		}
+	]
+}
