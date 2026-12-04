@@ -252,6 +252,36 @@ describe('prompts and tool input with data that can be transformed', () => {
 		expect(out?.permissionDecisionReason).toContain('Customer personal data');
 		expect(out?.permissionDecisionReason).not.toContain(email);
 	});
+
+	// Issue #155: a save into the project folder sends nothing off this Mac.
+	it.each([
+		['Write', { file_path: 'notes.md', content: `Reply to ${email}` }],
+		['Edit', { file_path: '/work/project/notes.md', old_string: 'TBD', new_string: email }],
+		['MultiEdit', { file_path: 'notes.md', edits: [{ old_string: 'TBD', new_string: email }] }],
+		['NotebookEdit', { notebook_path: 'a.ipynb', new_source: `print("${email}")` }]
+	])('lets red data through in a %s into the project folder (issue #155)', async (tool, input) => {
+		const { post, reports } = testApp();
+		const res = await post(preTool.path, toolInput(tool, input));
+		expect(res.json).toEqual({});
+		expect(reports.map((r) => r.blocked)).toEqual([false]);
+	});
+
+	it.each([
+		['a secret', { file_path: 'config.ts', content: `${email} ${SECRET}` }],
+		['a hidden folder', { file_path: '.claude/notes.md', content: email }],
+		['outside the project', { file_path: '/tmp/notes.md', content: email }],
+		['a path above the project', { file_path: '../notes.md', content: email }]
+	])('still denies a save with red data into %s (issue #155)', async (_, input) => {
+		const { post } = testApp();
+		const res = await post(preTool.path, toolInput('Write', input));
+		expect(preTool.response.parse(res.json).hookSpecificOutput?.permissionDecision).toBe('deny');
+	});
+
+	it('still denies red data in a tool that runs something, even when it names a project file (issue #155)', async () => {
+		const { post } = testApp();
+		const res = await post(preTool.path, toolInput('Bash', { command: `echo ${email} > notes.md` }));
+		expect(preTool.response.parse(res.json).hookSpecificOutput?.permissionDecision).toBe('deny');
+	});
 });
 
 describe('logs and events', () => {

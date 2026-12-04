@@ -11,6 +11,7 @@
  */
 import {
 	AGENT_API,
+	BUILTIN_DATA_TYPE,
 	type HealthResponse,
 	type HookEventName,
 	type Policy,
@@ -48,7 +49,7 @@ import {
 	type PlaceholderStore,
 	type SessionKey
 } from './transform/placeholders.ts';
-import { restoreToolInput, type Restored } from './transform/restore.ts';
+import { isSafeWriteTarget, restoreToolInput, type Restored } from './transform/restore.ts';
 import { noopSwapLog, type SwapLog } from './swaps/swap-log.ts';
 import { mediaKind, type Extractor } from './extract.ts';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
@@ -522,12 +523,22 @@ export function createApp(deps: AppDeps): Hono {
 						};
 					}
 				}
-				const checked = await check(
+				const found = await check(
 					toolInputTexts(input.tool_input, input.tool_name),
 					policy,
 					'PreToolUse',
 					placeholders.session(input.session_id)
 				);
+				// A save into the project folder sends nothing off this Mac: Claude already has the
+				// text it is writing. So red data doesn't stop it, except secrets: a key hardcoded
+				// into a file leaks once the file is committed (#83, #155).
+				const checked =
+					found.decision.verdict === 'block' &&
+					found.decision.cause === 'policy' &&
+					!found.decision.hits.some((h) => h.dataTypeId === BUILTIN_DATA_TYPE.secrets) &&
+					isProjectSave(input.tool_name, input.tool_input, input.cwd)
+						? { ...found, decision: { ...found.decision, verdict: 'rewrite' as const } }
+						: found;
 				// Swap-back (#83): only for a call that isn't blocked, and only into the policy's tools.
 				const restored =
 					checked.decision.verdict === 'block'
@@ -747,3 +758,18 @@ function safeToolName(name: string | undefined): string | undefined {
 }
 
 const round = (ms: number) => Math.round(ms * 100) / 100;
+
+/** Tools that only write a local file, and the field holding its path. */
+const SAVE_TOOLS: Readonly<Record<string, string>> = {
+	Write: 'file_path',
+	Edit: 'file_path',
+	MultiEdit: 'file_path',
+	NotebookEdit: 'notebook_path'
+};
+
+/** A local file tool writing inside the project folder (not a hidden folder or protected file). */
+function isProjectSave(toolName: string, toolInput: Record<string, unknown>, cwd: string): boolean {
+	const field = Object.hasOwn(SAVE_TOOLS, toolName) ? SAVE_TOOLS[toolName] : undefined;
+	const path = field === undefined ? undefined : toolInput[field];
+	return typeof path === 'string' && isSafeWriteTarget(path, cwd);
+}
