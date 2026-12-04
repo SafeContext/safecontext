@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AGENT_API, AGENT_DEFAULT_PORT, AGENT_HOST } from './api.ts';
 import {
+	MessageDisplayInput,
+	MessageDisplayOutput,
 	PostToolUseInput,
 	PostToolUseOutput,
 	PreToolUseInput,
@@ -81,6 +83,33 @@ describe('hook outputs', () => {
 	});
 });
 
+describe('MessageDisplay (#146)', () => {
+	const input = {
+		...common,
+		hook_event_name: 'MessageDisplay',
+		turn_id: 'turn-1',
+		message_id: 'msg-1',
+		index: 0,
+		final: false,
+		delta: 'Renewing soon: ⟪customer_name_1⟫\n'
+	};
+
+	it('parses the input Claude Code 2.1.302 sends', () => {
+		expect(MessageDisplayInput.parse(input).delta).toBe(input.delta);
+		expect(MessageDisplayInput.safeParse({ ...input, index: -1 }).success).toBe(false);
+		expect(MessageDisplayInput.safeParse({ ...input, final: undefined }).success).toBe(false);
+	});
+
+	it('answers with the text to show, or nothing', () => {
+		expect(MessageDisplayOutput.safeParse({}).success).toBe(true);
+		const out = { hookSpecificOutput: { hookEventName: 'MessageDisplay', displayContent: 'Renewing soon: Northwind\n' } };
+		expect(MessageDisplayOutput.safeParse(out).success).toBe(true);
+		expect(
+			MessageDisplayOutput.safeParse({ hookSpecificOutput: { hookEventName: 'MessageDisplay', text: 'x' } }).success
+		).toBe(false);
+	});
+});
+
 describe('plugin hooks.json matches the agent API', () => {
 	const hooks = JSON.parse(readFileSync(join(import.meta.dirname, '../../../plugin/hooks/hooks.json'), 'utf8')).hooks;
 	const urlFor = (event: string) => hooks[event][0].hooks[0].url;
@@ -90,6 +119,8 @@ describe('plugin hooks.json matches the agent API', () => {
 		expect(urlFor('UserPromptSubmit')).toBe(base + AGENT_API.prompt.path);
 		expect(urlFor('PreToolUse')).toBe(base + AGENT_API.toolInput.path);
 		expect(urlFor('PostToolUse')).toBe(base + AGENT_API.toolOutput.path);
+		expect(urlFor('UserPromptExpansion')).toBe(base + AGENT_API.promptExpansion.path);
+		expect(urlFor('MessageDisplay')).toBe(base + AGENT_API.messageDisplay.path);
 	});
 
 	it('fails closed where it matters', () => {

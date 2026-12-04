@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isGenericValue, knownValueFinder } from './known.ts';
 import { createPlaceholderStore, type SessionKey } from './placeholders.ts';
-import { inSlug, isSafeWriteTarget, preferredSpellings, restoreToolInput } from './restore.ts';
+import { inSlug, isSafeWriteTarget, preferredSpellings, restoreForDisplay, restoreToolInput } from './restore.ts';
 import { LOCAL_SWAP_BACK_TOOLS } from '@safecontext/policy';
 
 const LOCAL = [...LOCAL_SWAP_BACK_TOOLS];
@@ -341,5 +341,36 @@ describe('knownValueFinder', () => {
 		expect(find('Up to 12% off in 2027 for 1400 seats')).toEqual([]);
 		for (const v of ['12%', '3.1%', '18 %', '2027', '1400']) expect(isGenericValue(v)).toBe(true);
 		for (const v of ['$4.2M', '1,400 seats', '£520', '120000', 'Northwind']) expect(isGenericValue(v)).toBe(false);
+	});
+});
+
+describe('restoreForDisplay (#146)', () => {
+	it('shows the real value for each placeholder the key holds, hints included', () => {
+		const r = restoreForDisplay(
+			'Renewing soon: ⟪customer_name_1⟫ (⟪revenue_figure_1: over $4M⟫), and ⟪customer_name_1⟫.\n',
+			key()
+		);
+		expect(r).toEqual({
+			text: 'Renewing soon: Northwind ($4.2M), and Northwind.\n',
+			ids: ['customer_name_1', 'revenue_figure_1']
+		});
+	});
+
+	it('leaves placeholders it doesn’t hold, and text without any, as they are', () => {
+		expect(restoreForDisplay('Also ⟪customer_name_7⟫ and ⟪customer_name_1⟫', key())).toEqual({
+			text: 'Also ⟪customer_name_7⟫ and Northwind',
+			ids: ['customer_name_1']
+		});
+		expect(restoreForDisplay('Nothing hidden here.', key())).toEqual({ text: 'Nothing hidden here.', ids: [] });
+		expect(restoreForDisplay('A stray ⟪ bracket', key()).ids).toEqual([]);
+	});
+
+	it('uses the word list’s spelling in running text and the lowercase one in a file name', () => {
+		const k = keyWith({ northwind: 'customer-names' });
+		k.idFor('customer-names', 'NORTHWIND');
+		const canonical = (v: string) => (v.toLowerCase() === 'northwind' ? 'Northwind' : undefined);
+		expect(restoreForDisplay('Saved deals/⟪customer_name_1⟫.md for ⟪customer_name_1⟫', k, canonical).text).toBe(
+			'Saved deals/northwind.md for Northwind'
+		);
 	});
 });

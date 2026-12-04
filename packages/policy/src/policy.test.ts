@@ -93,8 +93,17 @@ describe('swapBack (issue #83)', () => {
 	});
 
 	it('defaults to the local file tools', () => {
-		expect(Policy.parse(minimal).swapBack).toEqual({ tools: [...LOCAL_SWAP_BACK_TOOLS] });
+		expect(Policy.parse(minimal).swapBack).toEqual({ tools: [...LOCAL_SWAP_BACK_TOOLS], display: true });
 		expect(Policy.parse({ ...minimal, swapBack: {} }).swapBack.tools).toEqual([...LOCAL_SWAP_BACK_TOOLS]);
+	});
+
+	it('shows real values in chat answers unless IT turns it off (#146)', () => {
+		expect(Policy.parse({ ...minimal, swapBack: { tools: [] } }).swapBack.display).toBe(true);
+		expect(Policy.parse({ ...minimal, swapBack: { display: false } }).swapBack).toEqual({
+			tools: [...LOCAL_SWAP_BACK_TOOLS],
+			display: false
+		});
+		expect(Policy.safeParse({ ...minimal, swapBack: { display: 'yes' } }).success).toBe(false);
 	});
 
 	it('takes tool names and prefixes ending in *', () => {

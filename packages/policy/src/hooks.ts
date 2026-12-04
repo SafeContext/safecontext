@@ -63,6 +63,26 @@ export const UserPromptExpansionInput = z.looseObject({
 });
 export type UserPromptExpansionInput = z.infer<typeof UserPromptExpansionInput>;
 
+/**
+ * MessageDisplay (#146): fired with each batch of newly completed lines while Claude's answer
+ * streams, and once with the whole text of a finished answer in SDK hosts. What the hook returns
+ * replaces those lines on screen only: the saved message and what Claude sees are unchanged.
+ * Placeholders never span lines, so swapping values back per batch is safe.
+ */
+export const MessageDisplayInput = z.looseObject({
+	...common,
+	hook_event_name: z.literal('MessageDisplay'),
+	turn_id: z.string(),
+	/** The same for every batch of one message. */
+	message_id: z.string(),
+	index: z.number().int().nonnegative(),
+	/** The last batch of the message. */
+	final: z.boolean(),
+	/** The new lines: whole lines, except the final batch may end mid-line (or be empty). */
+	delta: z.string()
+});
+export type MessageDisplayInput = z.infer<typeof MessageDisplayInput>;
+
 // ---------------------------------------------------------------- outputs
 
 /**
@@ -142,3 +162,17 @@ export const SessionStartOutput = z.strictObject({
 	})
 });
 export type SessionStartOutput = z.infer<typeof SessionStartOutput>;
+
+/**
+ * MessageDisplay (#146): `displayContent` is shown in place of the batch's lines. `{}` shows them
+ * as they are.
+ */
+export const MessageDisplayOutput = z.strictObject({
+	hookSpecificOutput: z
+		.strictObject({
+			hookEventName: z.literal('MessageDisplay'),
+			displayContent: z.string()
+		})
+		.optional()
+});
+export type MessageDisplayOutput = z.infer<typeof MessageDisplayOutput>;

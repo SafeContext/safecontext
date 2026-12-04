@@ -18,6 +18,7 @@ import {
 	setAllowTerms,
 	setShellSkills,
 	setFailMode,
+	setSwapBackDisplay,
 	setSwapBackTools,
 	suggestions
 } from '#lib/server/policy-draft.ts';
@@ -64,6 +65,7 @@ describe('policy draft', () => {
 		expect(draft.dataTypes.map((d) => d.key)).toEqual(DEFAULT_DATA_TYPES.map((d) => d.id));
 		expect(draft.failMode).toBe('block');
 		expect(draft.swapBackTools).toEqual([...LOCAL_SWAP_BACK_TOOLS]);
+		expect(draft.swapBackDisplay).toBe(true);
 	});
 
 	it('has unpublished changes before the first publish, and none right after', async () => {
@@ -196,6 +198,13 @@ describe('policy draft', () => {
 		expect((await loadDraft(orgId)).failMode).toBe('allow');
 	});
 
+	it('can turn off real values in Claude’s answers (#146)', async () => {
+		await setSwapBackDisplay(orgId, false);
+		const draft = await loadDraft(orgId);
+		expect(draft.swapBackDisplay).toBe(false);
+		expect(policyFromDraft(draft, 9, new Date()).swapBack.display).toBe(false);
+	});
+
 	it('keeps "also stop prompts" for yellow data types only (#50)', async () => {
 		const base = { name: 'Customer names', description: 'Client companies', terms: '' };
 		await saveDataType(orgId, 'customer-names', {
@@ -251,7 +260,7 @@ describe('policy draft', () => {
 		expect(served).toMatchObject({
 			version: 2,
 			failMode: 'allow',
-			swapBack: { tools: ['Read', 'mcp__slack__*'] },
+			swapBack: { tools: ['Read', 'mcp__slack__*'], display: false },
 			allow: ['Flow', 'Stripe']
 		});
 		expect(served?.dataTypes.find((d) => d.id === 'payroll')).toMatchObject({
@@ -270,6 +279,7 @@ describe('policy draft', () => {
 		await moveDataType(orgId, 'secrets', 'yellow', null);
 		await deleteDataType(orgId, 'payroll');
 		await setSwapBackTools(orgId, ['Read']);
+		await setSwapBackDisplay(orgId, true);
 		await setAllowTerms(orgId, []);
 		await setFailMode(orgId, 'block');
 		expect((await draftStatus(orgId, await loadDraft(orgId))).changed).toBe(true);

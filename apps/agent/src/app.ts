@@ -14,6 +14,7 @@ import {
 	BUILTIN_DATA_TYPE,
 	type HealthResponse,
 	type HookEventName,
+	type MessageDisplayOutput,
 	type Policy,
 	type PostToolUseInput,
 	type PostToolUseOutput,
@@ -49,7 +50,7 @@ import {
 	type PlaceholderStore,
 	type SessionKey
 } from './transform/placeholders.ts';
-import { isSafeWriteTarget, restoreToolInput, type Restored } from './transform/restore.ts';
+import { isSafeWriteTarget, restoreForDisplay, restoreToolInput, type Restored } from './transform/restore.ts';
 import { noopSwapLog, type SwapLog } from './swaps/swap-log.ts';
 import { mediaKind, type Extractor } from './extract.ts';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
@@ -150,10 +151,53 @@ export function createApp(deps: AppDeps): Hono {
 			...(c.req.query('mentions') !== '1' && { systemMessage: messages.fileMentionsOn() }),
 			hookSpecificOutput: {
 				hookEventName: 'SessionStart',
-				additionalContext: messages.sessionContext(policySource.current().swapBack.tools)
+				additionalContext: messages.sessionContext(policySource.current().swapBack)
 			}
 		} satisfies SessionStartOutput)
 	);
+
+	// Claude's answer as it streams (#146): real values in place of placeholders, on the person's
+	// screen only. Claude, the saved conversation and the dashboard keep the placeholders. No
+	// check runs and nothing is recorded, so this stays fast; `{}` (show the text as it is) on
+	// anything unexpected. Off when the policy's `swapBack.display` is.
+	app.post(AGENT_API.messageDisplay.path, async (c) => {
+		const start = now();
+		const none = {} satisfies MessageDisplayOutput;
+		let body: unknown;
+		try {
+			body = JSON.parse(await c.req.text());
+		} catch {
+			body = undefined;
+		}
+		const parsed = AGENT_API.messageDisplay.request.safeParse(body);
+		if (!parsed.success) {
+			logger.log('warn', 'invalid_input', { issues: parsed.error.issues.length });
+			return c.json(none);
+		}
+		const policy = policySource.current();
+		const { session_id, delta } = parsed.data;
+		if (!policy.swapBack.display || !delta.includes(OPEN)) return c.json(none);
+		try {
+			const shown = restoreForDisplay(delta, placeholders.session(session_id), canonicalSpelling(policy));
+			if (shown.ids.length === 0) return c.json(none);
+			const output: MessageDisplayOutput = {
+				hookSpecificOutput: { hookEventName: 'MessageDisplay', displayContent: shown.text }
+			};
+			if (!AGENT_API.messageDisplay.response.safeParse(output).success) {
+				logger.log('error', 'invalid_output', {});
+				return c.json(none);
+			}
+			logger.log('info', 'display', {
+				shown: shown.ids.length,
+				policyVersion: policy.version,
+				totalMs: round(now() - start)
+			});
+			return c.json(output);
+		} catch {
+			logger.log('error', 'handler_error', {});
+			return c.json(none);
+		}
+	});
 
 	/**
 	 * Classify `texts` and decide. Never throws (the classifier doesn't). Placeholders the

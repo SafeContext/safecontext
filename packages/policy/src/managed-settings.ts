@@ -18,7 +18,7 @@ export interface ManagedSettingsOptions {
 	port?: number;
 }
 
-type HttpHook = { type: 'http'; url: string; statusMessage?: string; onFailure?: 'block' };
+type HttpHook = { type: 'http'; url: string; statusMessage?: string; onFailure?: 'block'; timeout?: number };
 type HookGroup = { matcher?: string; hooks: HttpHook[] };
 
 export interface ManagedSettings {
@@ -27,7 +27,7 @@ export interface ManagedSettings {
 	 * the hooks check it (#38). Claude Code 2.1.299 or later; ignored in project settings.
 	 */
 	env: { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' };
-	hooks: Record<'UserPromptSubmit' | 'UserPromptExpansion' | 'PreToolUse' | 'PostToolUse', HookGroup[]>;
+	hooks: Record<'UserPromptSubmit' | 'UserPromptExpansion' | 'PreToolUse' | 'PostToolUse' | 'MessageDisplay', HookGroup[]>;
 	forceRemoteSettingsRefresh?: true;
 }
 
@@ -74,7 +74,10 @@ export function managedSettings({ failMode, forceRefresh = false, port = AGENT_D
 						}
 					]
 				}
-			]
+			],
+			// Display only (#146): real values on the person's screen. Never blocks; if the agent
+			// can't be reached, Claude Code shows the answer as it is, placeholders included.
+			MessageDisplay: [{ hooks: [{ type: 'http', url: url(AGENT_API.messageDisplay.path), timeout: 2 }] }]
 		},
 		...(forceRefresh && { forceRemoteSettingsRefresh: true as const })
 	};

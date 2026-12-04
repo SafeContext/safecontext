@@ -44,6 +44,7 @@ What `plugin/hooks/hooks.json` registers today:
 | `UserPromptExpansion` | command name (none: all) | `http` → `/v1/prompt-expansion` | `block` | A typed slash command or skill, before it expands (#42) | **Block** (`decision: "block"` + `reason`). The agent reads the skill's file (`.claude/skills/<name>/SKILL.md`, `.claude/commands/<name>.md`, project, parents, home, plugins) and checks it like a prompt; a skill with `` !`cmd` `` shell injection is blocked unless the policy's `shellSkills` lists it. Claude's own `Skill` calls get the same check in `PreToolUse`. |
 | `PreToolUse` | `*` (every tool, #41) | `http` → `/v1/tool-input` | `block` | Stop data leaving through any tool's input; also the fail-closed gate for tools that read (see §2a); swap placeholders back into local file tools (#83, §4) | `permissionDecision` allow/deny/ask/defer; `updatedInput` replaces the **whole** input object. The agent only ever **denies**, passes with no decision, or returns `updatedInput` with **no decision**. That still goes through the user's normal permission flow, checked against the new input. It never answers `allow`, so the user's normal permission prompts still appear. |
 | `PostToolUse` | `*` (every tool, #41) | `http` → `/v1/tool-output` | none (can't help, §2a) | Clean what Claude reads from any tool, subagent reports included | `updatedToolOutput` replaces what Claude sees. **Must match the tool's output shape**; for built-in tools a mismatch is **silently ignored** (raw data gets through). Known shapes: `docs/hook-shapes.md` and `apps/agent/src/tool-text.ts` (Read, Bash, Grep, WebFetch, WebSearch, MCP, Agent). Other tools: every string in the result is checked. |
+| `MessageDisplay` | none | `http` → `/v1/message-display`, 2 s timeout | none (display only) | Show the person real values in Claude's chat answers (#146, §4) | `hookSpecificOutput.displayContent` replaces a batch of newly completed lines **on screen only**: the saved message and what Claude sees keep the placeholders. Fired per batch of whole lines while an answer streams (placeholders never span lines). On failure or `{}`, the original text shows. Claude Code 2.1.302. |
 | `SessionStart` | none | `command` | none | Health check: warn if the agent isn't running (#17). When it is, tell Claude how placeholders work (#83) | Only `command` and `mcp_tool` hooks (no `http`), so the plugin runs `plugin/scripts/agent-status.sh` (sh + curl). Can't block. `systemMessage` is shown to the user. `hookSpecificOutput.additionalContext` goes to Claude as a system reminder (also on resume and compaction). The script prints that when the agent is healthy, and the warning when it isn't. |
 
 `http` hooks: Claude Code POSTs the hook's JSON input to the agent and reads the same JSON output
@@ -137,7 +138,8 @@ Every request and response on both APIs is checked against these schemas.
 - **Policy** (`policy.ts`): `version`, data types (each with id, name, description, examples, tier
   green/yellow/red and action allow, generalize, pseudonymize, mask, block), admin term lists,
   `failMode` (default `block`), `swapBack.tools` (the tools that get real values back, default
-  the local file tools; §4, #83) and `allow` ("always share": names the models never flag and the
+  the local file tools; §4, #83), `swapBack.display` (Claude's chat answers show the person real
+  values on screen, default on; §4, #146) and `allow` ("always share": names the models never flag and the
   agent never re-hides, such as the company's own products and vendors; rules and word lists
   still apply; #117). Only green types may `allow`. `defaultPolicy()` has version 0
   ("never published") and the 5 default data types in `defaults.ts` (yellow and red only: no green
@@ -159,6 +161,9 @@ Every request and response on both APIs is checked against these schemas.
   - `POST /v1/prompt`: body = `UserPromptSubmit` input, response = its hook output
   - `POST /v1/tool-input`: body = `PreToolUse` input, response = its hook output
   - `POST /v1/tool-output`: body = `PostToolUse` input, response = its hook output
+  - `POST /v1/message-display`: body = `MessageDisplay` input, response = its hook output: the
+    lines with real values in place of placeholders the session's key holds, or `{}` (#146). No
+    check runs and nothing goes to the dashboard; the log line is a count only
   - `GET /v1/session-start`: the `SessionStart` hook output for the plugin's script: what to tell
     Claude about placeholders under the current policy (#83)
 - **Dashboard API for the agent** (`dashboard-api.ts`, built in #21, used by the agent's sync in #22).
@@ -346,10 +351,21 @@ Text already in placeholder form is never flagged again.
 **Claude is told the convention** at session start: the plugin's script passes on what the agent's
 `GET /v1/session-start` returns, built from the policy. It says what placeholders mean, to copy
 them exactly, which tools put real values back (and which ask the user first), and which don't.
+With `swapBack.display` on, it also says the user sees real values in Claude's replies, so Claude
+answers with placeholders and doesn't explain them unless asked.
+
+**In Claude's answers** (#146, decided 4 Dec 2026: on by default, IT can turn it off). The
+`MessageDisplay` hook sends each batch of Claude's answer to `POST /v1/message-display`, and the
+agent puts real values in place of the placeholders the session's key holds (`restoreForDisplay`:
+hints go too, the spelling as in running text or lowercase in a file name, unknown placeholders
+stay). Only the person's screen changes: Claude, the saved conversation, the swap record and the
+dashboard keep the placeholders. If the person copies a real value into their next prompt, that
+prompt is checked as usual. With `swapBack.display` off the endpoint answers `{}`.
 
 **On the dashboard** the Policy page edits the list (#23): the local file tools can be turned
 off, and IT can add tool names or prefixes (`mcp__slack__*`), checked with `SwapBack`. The draft
-list is `Organization.swapBackTools`, copied into each published version like `failMode`.
+list is `Organization.swapBackTools`, copied into each published version like `failMode`. The
+"Show the person the real values" switch in the same card is `Organization.swapBackDisplay`.
 
 Not done (#83 follow-up): a usefulness benchmark (#84).
 

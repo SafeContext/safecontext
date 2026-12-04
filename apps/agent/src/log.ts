@@ -15,6 +15,8 @@ export type LogMessage =
 	/** Where the settings came from at start (#26): IT's MDM profile, the local file, or neither. */
 	| 'settings_loaded'
 	| 'check'
+	/** Real values shown in Claude's answer on the person's screen (#146). `shown`: how many placeholders. */
+	| 'display'
 	| 'invalid_input'
 	| 'invalid_output'
 	| 'handler_error'
@@ -105,6 +107,8 @@ export interface LogFields {
 	settingsSource?: 'profile' | 'local' | 'none';
 	/** Old saved keys deleted at start. */
 	deleted?: number;
+	/** Placeholders shown with their real value on screen (#146). */
+	shown?: number;
 }
 
 export interface Logger {

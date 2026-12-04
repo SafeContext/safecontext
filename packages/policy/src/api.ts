@@ -7,6 +7,8 @@
  */
 import * as z from 'zod';
 import {
+	MessageDisplayInput,
+	MessageDisplayOutput,
 	PostToolUseInput,
 	PostToolUseOutput,
 	PreToolUseInput,
@@ -48,6 +50,16 @@ export const AGENT_API = {
 		path: '/v1/prompt-expansion',
 		request: UserPromptExpansionInput,
 		response: UserPromptExpansionOutput
+	},
+	/**
+	 * Claude's answer as it streams, for the person's screen only: real values in place of
+	 * placeholders when the policy's `swapBack.display` is on (#146).
+	 */
+	messageDisplay: {
+		method: 'POST',
+		path: '/v1/message-display',
+		request: MessageDisplayInput,
+		response: MessageDisplayOutput
 	},
 	/** For the plugin's SessionStart script: what to tell Claude about placeholders, from the policy (#83). */
 	sessionStart: { method: 'GET', path: '/v1/session-start', response: SessionStartOutput }

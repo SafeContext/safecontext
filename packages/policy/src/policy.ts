@@ -59,6 +59,10 @@ export type TermList = z.infer<typeof TermList>;
  * - `NEVER_SWAP_BACK_TOOLS` can't be added: their input goes straight to an Anthropic model.
  *
  * A pattern is a tool name, or a prefix ending in `*` (`mcp__slack__*`, `mcp__*`).
+ *
+ * `display` (#146): Claude's chat answers show the person real values in place of placeholders.
+ * Only on their screen, through Claude Code's MessageDisplay hook: Claude, the saved conversation
+ * and the dashboard keep the placeholders. On by default; IT can turn it off.
  */
 export const LOCAL_SWAP_BACK_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep'] as const;
 export const NEVER_SWAP_BACK_TOOLS = ['Agent', 'Task', 'WebFetch', 'WebSearch'] as const;
@@ -84,7 +88,8 @@ export const SwapBack = z
 		tools: z
 			.array(ToolPattern)
 			.max(100)
-			.default(() => [...LOCAL_SWAP_BACK_TOOLS])
+			.default(() => [...LOCAL_SWAP_BACK_TOOLS]),
+		display: z.boolean().default(true)
 	})
 	.superRefine((swapBack, ctx) => {
 		swapBack.tools.forEach((pattern, i) => {
@@ -132,7 +137,7 @@ export const Policy = z
 		dataTypes: z.array(DataType).min(1),
 		lists: z.array(TermList).default([]),
 		failMode: FailMode.default('block'),
-		swapBack: SwapBack.default(() => ({ tools: [...LOCAL_SWAP_BACK_TOOLS] })),
+		swapBack: SwapBack.default(() => ({ tools: [...LOCAL_SWAP_BACK_TOOLS], display: true })),
 		allow: AllowTerms.default([]),
 		shellSkills: ShellSkills.default([])
 	})

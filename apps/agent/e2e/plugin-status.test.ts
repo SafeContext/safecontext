@@ -158,6 +158,14 @@ describe('plugin wiring', () => {
 		});
 	});
 
+	it('shows real values in Claude’s answers without ever blocking them (issue #146)', () => {
+		expect(hooks.MessageDisplay[0].hooks[0]).toEqual({
+			type: 'http',
+			url: 'http://127.0.0.1:4747/v1/message-display',
+			timeout: 2
+		});
+	});
+
 	it('checks every tool, including subagents (Agent) and tools added later (issue #41)', () => {
 		for (const event of ['PreToolUse', 'PostToolUse']) {
 			expect(hooks[event]).toHaveLength(1);
