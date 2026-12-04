@@ -355,15 +355,16 @@ blocked or passed whole. **Rule (#50, decided 23 Nov 2026):** red data, or a dat
 is `block`, always stops them. Any other data type stops them only when IT turns on its
 `stopsPrompts` setting ("Also stop prompts and tool calls that contain it" on the Policy page),
 off by default: what someone types themselves goes through, and is still counted on the Overview.
-The rule is one function, `stopsPromptsAndToolCalls` in `apps/agent/src/decide.ts`.
+The rule is one function, `stopsPromptsAndToolCalls` in `apps/agent/src/decide.ts`. A blocked prompt's message offers a
+cleaned version the user can send instead. Its placeholders are in the session's key, so they work
+like any other.
+
 **Exception (#155):** a Write, Edit, MultiEdit or NotebookEdit into the project folder (the same
 target rule as swap-back: inside `cwd`, no hidden folder, no protected file) isn't stopped, except
 by secrets. It sends nothing off this Mac: Claude already has the text it is writing. A hardcoded
 key still stops it, because it leaks once the file is committed. Shell commands, web and MCP tools,
 and saves anywhere else follow the rule as before. Without this, #118's finer tier 1 windows
-denied 12 of 50 roadmap write-ups in the taste test. A blocked prompt's message offers a
-cleaned version the user can send instead. Its placeholders are in the session's key, so they work
-like any other.
+denied 12 of 50 roadmap write-ups in the taste test.
 
 Not checked in a tool input (#148): the path fields of Claude Code's local file tools (`Read`,
 `Glob`, `Grep`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`; `LOCAL_PATH_FIELDS` in
