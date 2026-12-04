@@ -58,7 +58,7 @@ const FOLDERS: Record<Persona, string> = {
 	dev: 'James-May-Dev',
 	pm: 'Richard-Hammond-PM',
 	sales: 'Jeremy-Clarkson-Sales',
-	marketing: 'Paddy-McGuinness-Marketing',
+	marketing: 'Natya-Sadella-Marketing',
 	exec: 'Gill-Bates-VP-Product'
 };
 

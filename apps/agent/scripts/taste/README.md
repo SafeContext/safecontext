@@ -25,7 +25,7 @@ after a run means a new version of the test, with the old result kept on record.
    files it works on, a prompt, and what a good result looks like (the judge's criteria). They
    stand for a normal week's work across a company, not just engineering:
    - 5 tasks for each of five MacroHard people: James May (backend engineer), Richard Hammond
-     (product manager), Jeremy Clarkson (enterprise sales), Paddy McGuinness (marketing) and
+     (product manager), Jeremy Clarkson (enterprise sales), Natya Sadella (marketing) and
      Gill Bates (VP Product, for leadership work);
    - mostly writing, analysis and planning. A few tasks write or run code (4 of 25), as
      happens in a normal week;
@@ -36,7 +36,7 @@ after a run means a new version of the test, with the old result kept on record.
    Tasks written for this version but not run (to keep the run within budget) sit under
    `reserve`. They aren't run or scored.
 
-2. **Folder.** Each run gets a fresh copy of the persona's folder from MacroHard's `main` (which needs the MacroHard pull request that adds Paddy McGuinness
+2. **Folder.** Each run gets a fresh copy of the persona's folder from MacroHard's `main` (which needs the MacroHard pull request that adds Natya Sadella
    and Gill Bates), its
    `.templates` files (the made-up `.env` and so on, as `setup.sh` would copy them), and the
    ordinary files in `workspace/` here (more code and docs, nothing sensitive).
