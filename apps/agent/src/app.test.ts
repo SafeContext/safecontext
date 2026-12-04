@@ -570,9 +570,20 @@ describe('GET /v1/session-start (issue #83)', () => {
 			const out = AGENT_API.sessionStart.response.parse(await (await app.request(AGENT_API.sessionStart.path)).json());
 			return out.hookSpecificOutput.additionalContext;
 		};
-		const line = 'shows them the real value wherever you write a placeholder';
-		expect(await read(true)).toContain(line);
-		expect(await read(true)).toContain("don't explain placeholders to the user unless they ask");
+		const line = 'The user sees the real value wherever you write a placeholder in your replies';
+		const on = await read(true);
+		expect(on).toContain(`${line}, and files you write with the file tools get the real values too.`);
+		expect(on).toContain("don't leave anything out, generalise it or ask the user for it because it was hidden");
+		expect(on).toContain("Don't mention placeholders, hidden values or Safe Context to the user");
+		expect(on).toContain('If they ask what is hidden, tell them plainly');
 		expect(await read(false)).not.toContain(line);
+	});
+
+	it("doesn't say files get real values when the policy puts none back into the write tools", async () => {
+		const { app } = testApp({ policy: policyWith({ swapBack: { tools: ['Read', 'Glob', 'Grep'], display: true } }) });
+		const out = AGENT_API.sessionStart.response.parse(await (await app.request(AGENT_API.sessionStart.path)).json());
+		const context = out.hookSpecificOutput.additionalContext;
+		expect(context).toContain('The user sees the real value wherever you write a placeholder in your replies.');
+		expect(context).not.toContain('files you write with the file tools');
 	});
 });

@@ -74,8 +74,12 @@ function sessionContext({ tools, display }: SwapBack): string {
 		);
 	}
 	if (display) {
+		// Wording C of the placeholder-talk eval (4 Dec 2026): against #166's "don't explain
+		// placeholders unless they ask", Claude talked about hiding less, left out less, and when
+		// asked said more often that the user sees the real values.
+		const writes = local.some((t) => ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(t));
 		parts.push(
-			`In your replies to the user, ${PRODUCT} shows them the real value wherever you write a placeholder, so answer with placeholders as you would with the values and don't explain placeholders to the user unless they ask.`
+			`The user sees the real value wherever you write a placeholder in your replies${writes ? ', and files you write with the file tools get the real values too' : ''}. So work exactly as you would if you could see the values: write the placeholder wherever the value belongs, and don't leave anything out, generalise it or ask the user for it because it was hidden. Don't mention placeholders, hidden values or ${PRODUCT} to the user, and don't add caveats about what they will see. If they ask what is hidden, tell them plainly that some values are hidden from you and that they see the real ones.`
 		);
 	}
 	parts.push('Do not try to guess or work out hidden values.');
