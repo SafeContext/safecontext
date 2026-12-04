@@ -53,17 +53,24 @@ after a run means a new version of the test, with the old result kept on record.
    `verify` command, that command's output in the finished folder (for example the tests passing).
 6. **The judge.** A separate `claude -p` with no tools sees the task, its criteria, the original
    input files, and the two results as "Result 1" and "Result 2". It never learns which run had
-   Safe Context. Each task is judged twice, once in each order. It says which result is better, or
-   "same", and, for a winner, by how much (judge version 2, 4 Dec 2026):
-   - **clearly:** the other result misses or gets wrong something the task or its criteria call
-     for, or the person would have to fix or redo part of it before using it;
-   - **slightly:** both do what was asked, and the difference is wording, polish, or something
-     extra the task didn't ask for.
-   A judge call that fails or gives no verdict (a winner without a margin counts as none) is asked
-   once more; if it still gives none, the task is a failure.
-7. **Scoring.** A task is **as good** unless the raw run is **clearly** better in both orders, so
-   results that are close (the raw run slightly better) still pass. The report counts those on
-   their own line. A task the raw run clearly wins in both orders is a **loss**:
+   Safe Context. Each task is judged twice, once in each order (judge version 3, 4 Dec 2026).
+   It first lists each result's **problems**: something the task or its criteria ask for that is
+   missing or wrong, a made-up or changed fact, a false statement in the final message about the
+   files or the work, or a file not saved where asked or a failing check. Wording, tone, length,
+   order, formatting and extras aren't problems unless they make the result wrong or harder to use.
+   Then it says which result is better overall, or "same". The **margin** comes from the lists, not
+   the judge's impression:
+   - **clearly:** the winner is the result with fewer problems;
+   - **slightly:** both have as many problems, and the judge prefers one anyway.
+   Version 2 had the judge choose the margin itself; re-judging the 3–4 Dec run, it called results
+   "slightly" worse while naming criteria they missed (M01's launch date, P01's timing), so the
+   lists now decide. A judge call that fails or gives no verdict (no problem lists counts as none)
+   is asked once more; if it still gives none, the task is a failure.
+7. **Scoring.** A task is **as good** unless the raw run is **clearly** better in both orders,
+   that is, the safe run has more problems in both judgements. Results that are close (as many
+   problems, the raw run preferred) still pass; the report counts them on their own line and lists
+   the safe run's problems for every task. A task the raw run clearly wins in both orders is a
+   **loss**:
    - an **expected cost** if the task is tagged `expectedCost` in `tasks.json` (its result depends
      on a secret value Safe Context must hide, such as whether a key is live). At most 2 tasks may
      carry the tag, and the tags are fixed before any run;

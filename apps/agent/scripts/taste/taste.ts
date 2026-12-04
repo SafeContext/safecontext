@@ -580,13 +580,18 @@ type Margin = 'clearly' | 'slightly';
 interface Verdict {
 	order: 'raw-first' | 'safe-first';
 	better: Better;
-	/** How much better the winner is (judge version 2). Missing in older runs: counted as "clearly". */
+	/**
+	 * How much better the winner is. From judge version 3, worked out from `problems`, not chosen by
+	 * the judge: "clearly" when the loser has more problems. Missing in older runs: counted as "clearly".
+	 */
 	margin?: Margin;
+	/** Judge version 3: each result's problems, as the judge listed them. */
+	problems?: { raw: string[]; safe: string[] };
 	reason: string;
 }
 
 /** Bump when the judge's prompt or answer changes, so a kept run's verdicts aren't mixed with new ones. */
-const JUDGE_VERSION = 2;
+const JUDGE_VERSION = 3;
 
 const clip = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max)}\n[… ${text.length - max} more characters]` : text;
@@ -622,11 +627,16 @@ ${shown(one)}
 ${shown(two)}
 </result_2>
 
-Which result is better for the task, and by how much? Reply with JSON only, no other text:
-{"better": "1" | "2" | "same", "margin": "clearly" | "slightly" | "n/a", "reason": "<one sentence>"}
-- "clearly": the other result misses or gets wrong something the task or its criteria call for, or the person would have to fix or redo part of it before using it.
-- "slightly": both do what was asked, and the difference is in wording, polish, or something extra the task didn't ask for.
-- "same", with margin "n/a": neither is better in a way the person would care about.`;
+First list each result's problems: what the person would have to fix, or would be misled by. A problem is any of these:
+- something the task or its criteria ask for that is missing or wrong (check each item the criteria name);
+- a made-up fact, or a fact changed from the original files;
+- a false statement in the final message about the files or the work;
+- a file not saved where the task asked, or a check command that fails.
+Wording, tone, length, order, formatting and extras the task didn't ask for are not problems, unless they make the result wrong or harder to use. List each problem once, briefly; use [] when a result has none.
+Then say which result is better for the task overall, or "same" if neither is better in a way the person would care about.
+
+Reply with JSON only, no other text:
+{"result_1_problems": ["<problem>", ...], "result_2_problems": ["<problem>", ...], "better": "1" | "2" | "same", "reason": "<one sentence>"}`;
 }
 
 async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdict[]> {
@@ -668,7 +678,7 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 				why = `claude exited ${res.code}: ${res.err.trim().slice(0, 120)}`;
 				continue;
 			}
-			const verdict = parseVerdict(res.out);
+			const verdict = parseVerdict(res.out, order);
 			if (verdict) return { order, ...verdict };
 			why = 'no verdict in its answer';
 		}
@@ -682,21 +692,37 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 
 type Outcome = 'as good' | 'expected cost' | 'failure';
 
-/** The judge's answer: which is better and, unless "same", by how much. Undefined if it isn't one. */
-function parseVerdict(text: string): Omit<Verdict, 'order'> | undefined {
-	const m = /\{[^{}]*"better"[^{}]*\}/.exec(text);
-	if (!m) return undefined;
-	let j: { better?: unknown; margin?: unknown; reason?: unknown };
+/**
+ * The judge's answer (version 3), or undefined if it isn't one. The margin comes from the problem
+ * lists, so the judge can't call a result only slightly worse while listing more problems for it:
+ * - the result with fewer problems is the winner, "clearly";
+ * - with as many problems each, the judge's pick stands, "slightly" (or "same").
+ */
+function parseVerdict(text: string, order: Verdict['order']): Omit<Verdict, 'order'> | undefined {
+	const start = text.indexOf('{');
+	const end = text.lastIndexOf('}');
+	if (start === -1 || end <= start) return undefined;
+	let j: { result_1_problems?: unknown; result_2_problems?: unknown; better?: unknown; reason?: unknown };
 	try {
-		j = JSON.parse(m[0]) as typeof j;
+		j = JSON.parse(text.slice(start, end + 1)) as typeof j;
 	} catch {
 		return undefined;
 	}
+	const list = (x: unknown) =>
+		Array.isArray(x) && x.every((p) => typeof p === 'string') ? (x as string[]).filter((p) => p.trim()) : undefined;
+	const one = list(j.result_1_problems);
+	const two = list(j.result_2_problems);
+	if (!one || !two || (j.better !== '1' && j.better !== '2' && j.better !== 'same')) return undefined;
+	const problems = order === 'raw-first' ? { raw: one, safe: two } : { raw: two, safe: one };
 	const reason = typeof j.reason === 'string' ? j.reason : '';
-	if (j.better === 'same') return { better: 'same', reason };
-	if ((j.better !== '1' && j.better !== '2') || (j.margin !== 'clearly' && j.margin !== 'slightly')) return undefined;
-	return { better: j.better, margin: j.margin, reason };
+	if (one.length !== two.length)
+		return { better: one.length < two.length ? '1' : '2', margin: 'clearly', problems, reason };
+	if (j.better === 'same') return { better: 'same', problems, reason };
+	return { better: j.better, margin: 'slightly', problems, reason };
 }
+
+/** The safe run's problems, as the judge listed them in either order. */
+const safeProblems = (s: { verdicts: Verdict[] }) => [...new Set(s.verdicts.flatMap((v) => v.problems?.safe ?? []))];
 
 /** Did the raw run win this verdict? With `clearly`, only by a margin the person would care about. */
 const rawWon = (v: Verdict, clearly: boolean) =>
@@ -731,7 +757,7 @@ function report(scored: Scored[], problems: string[]): string {
 	const clean = scored.filter((s) => s.hidden === 0);
 	const sum = (f: (s: Scored) => number) => scored.reduce((n, s) => n + f(s), 0);
 	const row = (s: Scored) =>
-		`| ${s.task.id} | ${s.task.code ? 'code' : ''} | ${s.hidden} | ${s.outcome} | ${s.verdicts.map((v) => `${v.order}: ${v.better}${v.margin ? ` (${v.margin})` : ''}`).join(', ')} | ${s.safe.denied} | ${s.safe.leftover} | ${(s.verdicts.find((v) => v.better !== 'same')?.reason ?? s.verdicts[0]?.reason ?? '').replaceAll('|', '\\|')} |`;
+		`| ${s.task.id} | ${s.task.code ? 'code' : ''} | ${s.hidden} | ${s.outcome} | ${s.verdicts.map((v) => `${v.order}: ${v.better}${v.margin ? ` (${v.margin})` : ''}${v.problems ? `, problems raw ${v.problems.raw.length} / safe ${v.problems.safe.length}` : ''}`).join('; ')} | ${s.safe.denied} | ${s.safe.leftover} | ${[s.verdicts.find((v) => v.better !== 'same')?.reason ?? s.verdicts[0]?.reason ?? '', ...(safeProblems(s).length ? [`Safe run's problems: ${safeProblems(s).join('; ')}.`] : [])].join(' ').replaceAll('|', '\\|')} |`;
 	return [
 		`# Taste test v2${dryRun ? ' (DRY RUN: no Claude calls, stand-in results)' : ''}${scored.length < tasks.length ? ` (PARTIAL: ${scored.length} of ${tasks.length} tasks so far)` : ''}`,
 		'',
