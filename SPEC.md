@@ -330,7 +330,8 @@ the conversation keeps Claude's own call). The rules follow from §2's spike:
   or made up), a swap-back tool is denied, telling Claude to read the source again. Running it would open
   the wrong file, or write the placeholder into a file as if it were the value.
 - The reply is `updatedInput` with no `permissionDecision` (§2), so permission prompts still appear.
-- Red data Claude wrote itself is still checked first and denied as before.
+- Red data Claude wrote itself is still checked first and denied as before, except in a save into
+  the project folder (#155, below).
 
 **Re-hiding.** Swapped-back values return in tool output (an Edit result, reading the file again),
 often without the context that got them flagged. So in tool output the agent also flags every value
@@ -354,7 +355,13 @@ blocked or passed whole. **Rule (#50, decided 23 Nov 2026):** red data, or a dat
 is `block`, always stops them. Any other data type stops them only when IT turns on its
 `stopsPrompts` setting ("Also stop prompts and tool calls that contain it" on the Policy page),
 off by default: what someone types themselves goes through, and is still counted on the Overview.
-The rule is one function, `stopsPromptsAndToolCalls` in `apps/agent/src/decide.ts`. A blocked prompt's message offers a
+The rule is one function, `stopsPromptsAndToolCalls` in `apps/agent/src/decide.ts`.
+**Exception (#155):** a Write, Edit, MultiEdit or NotebookEdit into the project folder (the same
+target rule as swap-back: inside `cwd`, no hidden folder, no protected file) isn't stopped, except
+by secrets. It sends nothing off this Mac: Claude already has the text it is writing. A hardcoded
+key still stops it, because it leaks once the file is committed. Shell commands, web and MCP tools,
+and saves anywhere else follow the rule as before. Without this, #118's finer tier 1 windows
+denied 12 of 50 roadmap write-ups in the taste test. A blocked prompt's message offers a
 cleaned version the user can send instead. Its placeholders are in the session's key, so they work
 like any other.
 
