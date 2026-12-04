@@ -4,6 +4,10 @@
  * Ported from the issue #5 spike (`scripts/gliner/gliner.ts`), which matched Python `gliner`
  * 0.2.29 span for span.
  */
+import { rowSeparators } from '../../table-rows.ts';
+
+/** Which lines are table rows: see `table-rows.ts`. */
+export { recordLines } from '../../table-rows.ts';
 
 export interface Word {
 	text: string;
@@ -14,28 +18,11 @@ export interface Word {
 	newLine?: boolean;
 	/** The word's line is a table row (CSV, TSV, pipe table): see `recordLines`. */
 	record?: boolean;
+	/** In a table row: the word is the row's cell separator (`,`, `|`, `;`). */
+	separator?: boolean;
+	/** In a tab-separated row: a tab comes between this word and the one before it. */
+	newCell?: boolean;
 }
-
-/**
- * Which lines of `lines` are table rows (CSV, TSV, pipe or semicolon tables): a line with at
- * least 2 tabs, pipes or semicolons, or 3 commas, and a neighbouring line with the same number of
- * them, as a header and its rows have. Prose with a few commas doesn't line up like that.
- */
-export function recordLines(lines: readonly string[]): boolean[] {
-	const counts = lines.map((line) => SEPARATORS.map(([sep]) => line.split(sep).length - 1));
-	return lines.map((_, i) =>
-		SEPARATORS.some(([, min], k) => {
-			const n = counts[i]![k]!;
-			return n >= min && (counts[i - 1]?.[k] === n || counts[i + 1]?.[k] === n);
-		})
-	);
-}
-const SEPARATORS: ReadonlyArray<readonly [string, number]> = [
-	[',', 3],
-	['\t', 2],
-	['|', 2],
-	[';', 2]
-];
 
 /** Same split as Python gliner's WhitespaceTokenSplitter: `\w+(?:[-_]\w+)*|\S`. */
 export function splitWords(text: string): Word[] {
@@ -43,7 +30,7 @@ export function splitWords(text: string): Word[] {
 	const lineStarts = [0];
 	for (const m of text.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) lineStarts.push(m.index + m[0].length);
 	const lines = lineStarts.map((start, i) => text.slice(start, (lineStarts[i + 1] ?? text.length + 1) - 1));
-	const records = recordLines(lines);
+	const seps = rowSeparators(lines);
 	let line = 0;
 	let previousEnd = 0;
 	return [...text.matchAll(pattern)].map((m) => {
@@ -54,7 +41,12 @@ export function splitWords(text: string): Word[] {
 			moved = true;
 		}
 		if (moved && /[\n\r\u2028\u2029]/.test(text.slice(previousEnd, m.index))) word.newLine = true;
-		if (records[line]) word.record = true;
+		const sep = seps[line];
+		if (sep !== undefined) {
+			word.record = true;
+			if (word.text === sep) word.separator = true;
+			if (sep === '\t' && !word.newLine && text.slice(previousEnd, m.index).includes('\t')) word.newCell = true;
+		}
 		previousEnd = word.end;
 		return word;
 	});
@@ -108,8 +100,9 @@ const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
  * Turn the model's logits for one window, laid out `[word][width][label]`, into spans
  * (flat NER, like Python gliner): every (start word, width, label) scoring at least
  * `threshold`, highest first, dropping any that overlaps one already kept. Unlike Python
- * gliner, no span crosses a line break (#106): spans within a line win first, and a span over
- * several lines is only used where nothing else was found, cut into one piece per line.
+ * gliner, no span crosses a line break (#106) or a table cell (#157): spans within a line (or
+ * cell) win first. A span over several lines is only used where nothing else was found, cut into
+ * one piece per line; one over several cells keeps only its first cell.
  */
 export function decode(
 	logits: ArrayLike<number>,
@@ -122,16 +115,20 @@ export function decode(
 	const n = words.length;
 	const inLine: Found[] = [];
 	const crossing: Found[] = [];
+	const acrossCells: Found[] = [];
 	for (let s = 0; s < n; s++) {
 		let crosses = false;
+		let cells = false;
 		for (let w = 0; w < maxWidth && s + w < n; w++) {
-			if (w > 0 && words[s + w]!.newLine) crosses = true;
+			const word = words[s + w]!;
+			if (w > 0 && word.newLine) crosses = true;
+			if (word.separator || (w > 0 && word.newCell)) cells = true;
 			const base = (s * maxWidth + w) * labelCount;
 			for (let k = 0; k < labelCount; k++) {
 				const score = sigmoid(logits[base + k]!);
 				if (score >= threshold) {
 					const span = { start: words[s]!.start, end: words[s + w]!.end, label: k, score, first: s, last: s + w };
-					(crosses ? crossing : inLine).push(span);
+					(crosses ? crossing : cells ? acrossCells : inLine).push(span);
 				}
 			}
 		}
@@ -152,6 +149,17 @@ export function decode(
 				from = i;
 			}
 		}
+	}
+	// Then a span across cells of a table row ("Northwind,Logistics"), where nothing else was
+	// found: only its first cell is kept. Each cell was also scored on its own above, so a later
+	// cell that holds an entity was already found; what spills over ("Logistics") isn't one.
+	for (const c of acrossCells.sort((a, b) => b.score - a.score)) {
+		if (!free(c)) continue;
+		let first = c.first;
+		while (first <= c.last && words[first]!.separator) first++;
+		let last = first;
+		while (last < c.last && !words[last + 1]!.separator && !words[last + 1]!.newCell) last++;
+		if (first <= c.last) kept.push({ ...c, start: words[first]!.start, end: words[last]!.end, first, last });
 	}
 	return kept
 		.sort((a, b) => a.start - b.start || a.end - b.end || a.label - b.label)

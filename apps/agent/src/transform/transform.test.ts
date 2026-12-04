@@ -231,4 +231,40 @@ describe('rewriter', () => {
 		const rewrite = createRewriter([hit('x', 'block', 'X')], store());
 		expect(await rewrite('abcdefgh', [span(1, 4, 'x'), span(3, 6, 'x'), span(7, 99, 'x')])).toBe('a⟪x_1⟫⟪x_2⟫g⟪x_3⟫');
 	});
+
+	// #157: the CRM export lost a column when one span held "Northwind,Logistics".
+	const csv = 'account,industry,seats,arr_usd\nNorthwind,Logistics,1400,1100000\nFabrikam,Retail,220,150000';
+	const columns = (text: string) => text.split('\n').map((row) => row.split(',').length);
+
+	it('cuts a span across cells of a table row into one piece per cell (#157)', async () => {
+		const rewrite = createRewriter([hit('customer-names', 'pseudonymize')], store());
+		const start = csv.indexOf('Northwind');
+		const out = await rewrite(csv, [span(start, start + 'Northwind,Logistics'.length, 'customer-names')]);
+		expect(out.split('\n')[1]).toBe('⟪customer_name_1⟫,⟪customer_name_2⟫,1400,1100000');
+		expect(columns(out)).toEqual([4, 4, 4]);
+	});
+
+	it('takes the separator out of a hint in a table row (#157)', async () => {
+		const rewrite = createRewriter([hit('deal-sizes', 'generalize', 'Deal sizes')], store());
+		const start = csv.indexOf('1100000');
+		const out = await rewrite(csv, [span(start, start + 7, 'deal-sizes')]);
+		expect(out.split('\n')[1]).toBe('Northwind,Logistics,1400,⟪deal_size_1: over 1000000⟫');
+		expect(columns(out)).toEqual([4, 4, 4]);
+	});
+
+	it('keeps thousands commas in hints outside tables', async () => {
+		const rewrite = createRewriter([hit('deal-sizes', 'generalize', 'Deal sizes')], store());
+		expect(await rewrite('a 1100000 renewal', [span(2, 9, 'deal-sizes')])).toBe(
+			'a ⟪deal_size_1: over 1,000,000⟫ renewal'
+		);
+	});
+
+	it('cuts at the row separator of pipe and tab tables, and leaves commas inside their cells', async () => {
+		const rewrite = createRewriter([hit('x', 'block', 'X')], store());
+		const pipe = '| a | b, c |\n| d | e, f |';
+		const from = pipe.indexOf('d');
+		expect(await rewrite(pipe, [span(from, pipe.indexOf('f') + 1, 'x')])).toBe('| a | b, c |\n| ⟪x_1⟫ | ⟪x_2⟫ |');
+		const tsv = 'a\tb\tc\nd\te\tf';
+		expect(await rewrite(tsv, [span(tsv.indexOf('d'), tsv.indexOf('e') + 1, 'x')])).toBe('a\tb\tc\n⟪x_1⟫\t⟪x_3⟫\tf'); // "d" is x_1 already
+	});
 });

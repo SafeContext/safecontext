@@ -15,6 +15,7 @@ import type { Hit } from '../decide.ts';
 import { createGeneralize, type Generalize } from './generalize.ts';
 import { MASK, mask } from './mask.ts';
 import { formatPlaceholder, type SessionKey } from './placeholders.ts';
+import { cellSafeHint, tableRows } from '../table-rows.ts';
 
 /** Rewrites one text, given that text's spans. */
 export type Rewriter = (text: string, spans: readonly Span[]) => Promise<string>;
@@ -30,24 +31,26 @@ export function createRewriter(
 ): Rewriter {
 	const byId = new Map(hits.map((h) => [h.dataTypeId, h]));
 	/** The placeholder, with its hint noted in the key so this exact text isn't checked again. */
-	const show = (id: string, hint?: string) => {
-		if (hint) key.noteHint(id, hint);
-		return formatPlaceholder(id, hint);
+	const show = (id: string, hint: string | undefined, sep: string | undefined) => {
+		const shown = hint !== undefined && sep !== undefined ? cellSafeHint(hint, sep) : hint;
+		if (shown) key.noteHint(id, shown);
+		return formatPlaceholder(id, shown);
 	};
 
-	const replace = (span: Span, value: string, vague: ReadonlyMap<Span, string>): string => {
+	/** `sep`: the cell separator when the span is in a table row, which the hint mustn't hold. */
+	const replace = (span: Span, value: string, vague: ReadonlyMap<Span, string>, sep?: string): string => {
 		const hit = byId.get(span.dataTypeId);
 		if (hit?.action === 'allow') return value;
 		const id = key.idFor(span.dataTypeId, value);
 		switch (hit?.action) {
 			case 'mask': {
 				const masked = mask(value);
-				return show(id, masked === MASK ? undefined : masked);
+				return show(id, masked === MASK ? undefined : masked, sep);
 			}
 			case 'generalize':
-				return show(id, vague.get(span));
+				return show(id, vague.get(span), sep);
 			default:
-				return show(id);
+				return show(id, undefined, sep);
 		}
 	};
 
@@ -63,15 +66,36 @@ export function createRewriter(
 			clamped.push({ ...span, start, end });
 			pos = end;
 		}
-		const targets = clamped.filter((s) => byId.get(s.dataTypeId)?.action === 'generalize');
-		const vague = targets.length > 0 ? await generalize(text, targets, clamped) : new Map<Span, string>();
+		// In a table row a placeholder never swallows a cell separator, whatever tier found the
+		// span (#157): it's cut into one piece per cell, so the row keeps its columns.
+		const rows = tableRows(text);
+		const rowAt = (offset: number) => rows.find((r) => r.start <= offset && offset <= r.end);
+		const pieces = clamped.flatMap((span) => cutAtCells(text, span, rowAt(span.start)?.sep));
+		const targets = pieces.filter((s) => byId.get(s.dataTypeId)?.action === 'generalize');
+		const vague = targets.length > 0 ? await generalize(text, targets, pieces) : new Map<Span, string>();
 
 		let out = '';
 		pos = 0;
-		for (const span of clamped) {
-			out += text.slice(pos, span.start) + replace(span, text.slice(span.start, span.end), vague);
+		for (const span of pieces) {
+			const sep = rowAt(span.start)?.sep;
+			out += text.slice(pos, span.start) + replace(span, text.slice(span.start, span.end), vague, sep);
 			pos = span.end;
 		}
 		return out + text.slice(pos);
 	};
+}
+
+/** `span` cut at the row's cell separator `sep`, each piece trimmed of spaces; empty ones dropped. */
+function cutAtCells(text: string, span: Span, sep: string | undefined): Span[] {
+	const value = text.slice(span.start, span.end);
+	if (sep === undefined || !value.includes(sep)) return [span];
+	const out: Span[] = [];
+	let from = span.start;
+	for (const part of value.split(sep)) {
+		const lead = part.length - part.trimStart().length;
+		const core = part.trim();
+		if (core) out.push({ ...span, start: from + lead, end: from + lead + core.length });
+		from += part.length + sep.length;
+	}
+	return out;
 }

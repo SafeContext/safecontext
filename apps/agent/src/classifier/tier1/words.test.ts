@@ -126,6 +126,37 @@ describe('decode', () => {
 	});
 });
 
+describe('table cells (#157)', () => {
+	it('marks CSV separators and tab cell breaks in table rows only', () => {
+		const words = splitWords('a,b,c,d\nNorthwind,Logistics,1,2');
+		expect(words.filter((w) => w.separator).map((w) => w.start)).toEqual([1, 3, 5, 17, 27, 29]);
+		const tabs = splitWords('a\tb\tc\nd e\tf\tg');
+		expect(tabs.filter((w) => w.newCell).map((w) => w.text)).toEqual(['b', 'c', 'f', 'g']);
+		expect(splitWords('one, two, three, four').some((w) => w.separator)).toBe(false);
+	});
+
+	it('prefers a span inside one cell over one across cells', () => {
+		const text = 'a,b,c,d\nNorthwind,Logistics,1,2';
+		const words = splitWords(text); // a , b , c , d ⏎Northwind , Logistics , 1 , 2
+		const at = (s: number, w: number) => s * 3 + w; // maxWidth 3, 1 label
+		const logits = new Float32Array(words.length * 3).fill(-10);
+		logits[at(7, 2)] = 6; // "Northwind,Logistics"
+		logits[at(7, 0)] = 2; // "Northwind"
+		const spans = decode(logits, words, 1, 3, 0.5);
+		expect(spans.map((s) => text.slice(s.start, s.end))).toEqual(['Northwind']);
+	});
+
+	it('keeps only the first cell of a span across cells when nothing else was found', () => {
+		const text = 'a,b,c,d\nWide World Importers,Logistics,1,2';
+		const words = splitWords(text);
+		const first = words.findIndex((w) => w.text === 'Wide');
+		const logits = new Float32Array(words.length * 5).fill(-10);
+		logits[first * 5 + 4] = 6; // "Wide World Importers,Logistics"
+		const spans = decode(logits, words, 1, 5, 0.5);
+		expect(spans.map((s) => text.slice(s.start, s.end))).toEqual(['Wide World Importers']);
+	});
+});
+
 describe('recordLines', () => {
 	it('spots CSV, TSV and pipe tables, not prose with commas', () => {
 		expect(recordLines(['account,arr,stage,close', 'Northwind,1350000,Renewal,2027-01-31'])).toEqual([true, true]);
