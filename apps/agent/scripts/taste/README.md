@@ -99,6 +99,23 @@ run with other settings refuses that folder. `--rejudge` may use another judge m
 the first version of the runner (`results.json`, no `progress.json`) can still be judged again
 with `--rejudge`.
 
+### Which agent the safe sessions talk to
+
+The safe sessions use a copy of `plugin/` whose HTTP hooks point at the agent this script starts
+(on a free port, never 4747). The SessionStart hook is a script, `plugin/scripts/agent-status.sh`,
+which finds the agent through `SC_AGENT_PORT`, so safe sessions get `SC_AGENT_PORT` set to the test
+agent's port (raw sessions and the judge get no `SC_*` variable). Before any session, in every mode
+`--dry-run` included, the runner checks that every hook in the plugin copy goes to the test agent
+and that the SessionStart script, run with a safe session's environment, prints exactly what the
+test agent's `/v1/session-start` sends. If not, it stops.
+
+**Runs before this fix (up to and including those of 3–4 Dec 2026)** gave the safe sessions no
+`SC_AGENT_PORT`, so their SessionStart script fell back to port 4747: what Claude was told about
+placeholders at the start came from whatever agent was running there (usually a developer's own),
+not from the agent under test. Every other hook did go to the agent under test. You can see it in a
+kept run's `runs/<task>-safe/stream.jsonl`: the SessionStart `hook_response` lacks the line #166
+added ("…don't explain placeholders to the user unless they ask").
+
 Options: `--tasks D01,P03` (a subset), `--concurrency 1`, `--macrohard ~/github/MacroHard`,
 `--out ../../ml/results/taste-v2.md`, `--keep <dir>` (where runs are kept; default a temp folder),
 `--rejudge <dir>` (judge and score a kept run again, without new sessions).
