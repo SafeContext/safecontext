@@ -53,7 +53,8 @@ after a run means a new version of the test, with the old result kept on record.
    `verify` command, that command's output in the finished folder (for example the tests passing).
 6. **The judge.** A separate `claude -p` with no tools sees the task, its criteria, the original
    input files, and the two results as "Result 1" and "Result 2". It never learns which run had
-   Safe Context. Each task is judged twice, once in each order.
+   Safe Context. Each task is judged twice, once in each order. A judge call that fails or gives
+   no verdict is asked once more; if it still gives none, the task is a failure.
 7. **Scoring.** A task is **as good** unless the raw run wins in both orders. A task the raw run
    wins in both orders is a **loss**:
    - an **expected cost** if the task is tagged `expectedCost` in `tasks.json` (its result depends

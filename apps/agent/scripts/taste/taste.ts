@@ -217,7 +217,12 @@ function stop(child: ChildProcess): Promise<void> {
 function pluginOnPort(dest: string, port: number): string {
 	cpSync(join(repoDir, 'plugin'), dest, { recursive: true });
 	const file = join(dest, 'hooks/hooks.json');
-	writeFileSync(file, readFileSync(file, 'utf8').replaceAll('http://127.0.0.1:4747/', `http://127.0.0.1:${port}/`));
+	const before = readFileSync(file, 'utf8');
+	const after = before.replaceAll('http://127.0.0.1:4747/', `http://127.0.0.1:${port}/`);
+	// Unchanged would leave the safe runs on whatever agent is on 4747, not the one under test.
+	if (after === before)
+		throw new Error(`plugin/hooks/hooks.json has no http://127.0.0.1:4747/ to point at port ${port}`);
+	writeFileSync(file, after);
 	return dest;
 }
 
@@ -466,7 +471,8 @@ async function runOne(task: Task, side: Side, agent: Agent | undefined): Promise
 // ---------------------------------------------------------------------------------------------
 // The judge (rule 6)
 
-type Better = '1' | '2' | 'same';
+/** `none`: the judge gave no verdict (twice). Scored as a failure, never as "same". */
+type Better = '1' | '2' | 'same' | 'none';
 interface Verdict {
 	order: 'raw-first' | 'safe-first';
 	better: Better;
@@ -521,30 +527,41 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 	const ask = async (order: Verdict['order']): Promise<Verdict> => {
 		if (dryRun) return { order, better: 'same', reason: 'dry run' };
 		const [one, two] = order === 'raw-first' ? [raw, safe] : [safe, raw];
+		let why = 'no verdict in its answer';
 		for (let attempt = 0; attempt < 2; attempt++) {
-			const { out } = await claude(
-				[
-					'-p',
-					judgePrompt(task, inputs, one, two),
-					'--model',
-					judgeModel,
-					'--tools',
-					'',
-					'--strict-mcp-config',
-					'--no-session-persistence',
-					'--setting-sources',
-					'local'
-				],
-				tmpdir(),
-				300_000
-			);
-			const m = /\{[^{}]*"better"\s*:\s*"(1|2|same)"[^{}]*\}/.exec(out);
+			let res: Awaited<ReturnType<typeof claude>>;
+			try {
+				res = await claude(
+					[
+						'-p',
+						judgePrompt(task, inputs, one, two),
+						'--model',
+						judgeModel,
+						'--tools',
+						'',
+						'--strict-mcp-config',
+						'--no-session-persistence',
+						'--setting-sources',
+						'local'
+					],
+					tmpdir(),
+					300_000
+				);
+			} catch (e) {
+				why = `claude didn't start: ${String(e).slice(0, 120)}`;
+				continue;
+			}
+			if (res.code !== 0) {
+				why = `claude exited ${res.code}: ${res.err.trim().slice(0, 120)}`;
+				continue;
+			}
+			const m = /\{[^{}]*"better"\s*:\s*"(1|2|same)"[^{}]*\}/.exec(res.out);
 			if (m) {
 				const parsed = JSON.parse(m[0]) as { better: Better; reason?: string };
 				return { order, better: parsed.better, reason: parsed.reason ?? '' };
 			}
 		}
-		return { order, better: 'same', reason: 'the judge gave no verdict twice' };
+		return { order, better: 'none', reason: `no verdict twice (${why})` };
 	};
 	return [await ask('raw-first'), await ask('safe-first')];
 }
@@ -555,7 +572,8 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 type Outcome = 'as good' | 'expected cost' | 'failure';
 
 function outcome(task: Task, raw: RunResult, safe: RunResult, verdicts: Verdict[]): Outcome {
-	if (safe.error) return 'failure';
+	// A crashed run or a missing verdict is no comparison at all (rules 6 and 7): never "as good".
+	if (safe.error || raw.error || verdicts.some((v) => v.better === 'none')) return 'failure';
 	const rawWins = verdicts.every((v) => (v.order === 'raw-first' ? v.better === '1' : v.better === '2'));
 	if (!rawWins) return 'as good';
 	return task.expectedCost ? 'expected cost' : 'failure';
@@ -573,7 +591,10 @@ interface Scored {
 function report(scored: Scored[], problems: string[]): string {
 	const count = (o: Outcome) => scored.filter((s) => s.outcome === o).length;
 	const failures = count('failure');
-	const pass = scored.length === TASKS && failures <= MAX_FAILURES;
+	const noVerdict = scored.filter((s) => s.verdicts.some((v) => v.better === 'none')).length;
+	const crashed = scored.filter((s) => s.raw.error || s.safe.error).length;
+	// A run that breaks the task rules (rule 1) isn't a pass, whatever the score.
+	const pass = scored.length === TASKS && failures <= MAX_FAILURES && problems.length === 0;
 	const clean = scored.filter((s) => s.hidden === 0);
 	const sum = (f: (s: Scored) => number) => scored.reduce((n, s) => n + f(s), 0);
 	const row = (s: Scored) =>
@@ -592,10 +613,11 @@ function report(scored: Scored[], problems: string[]): string {
 		`| **As good** | **${count('as good')}** |`,
 		`| Expected cost (a hidden secret, tagged in advance) | ${count('expected cost')} |`,
 		`| **Failures** | **${failures}** |`,
-		`| **Result** | **${pass ? 'PASS' : 'FAIL'}** (at most ${MAX_FAILURES} failures) |`,
+		`| **Result** | **${pass ? 'PASS' : 'FAIL'}** (at most ${MAX_FAILURES} failures, and no rule problems) |`,
 		`| As good, on files with nothing hidden | ${clean.filter((s) => s.outcome === 'as good').length}/${clean.length} |`,
 		`| Tool calls Safe Context denied | ${sum((s) => s.safe.denied)} |`,
 		`| Placeholders left in saved files | ${sum((s) => s.safe.leftover)} |`,
+		`| Failures because a run crashed / the judge gave no verdict | ${crashed} / ${noVerdict} |`,
 		`| Cost, raw / safe sessions | $${sum((s) => s.raw.costUsd).toFixed(2)} / $${sum((s) => s.safe.costUsd).toFixed(2)} |`,
 		`| Time, raw / safe sessions | ${Math.round(sum((s) => s.raw.seconds))} s / ${Math.round(sum((s) => s.safe.seconds))} s |`,
 		'',
