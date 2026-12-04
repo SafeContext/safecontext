@@ -71,7 +71,7 @@ test('the fail mode section names the time limit and both choices', async ({ pag
 test('a yellow data type can also stop prompts (#50)', async ({ page }) => {
 	await page.goto('/policy');
 	await page
-		.getByRole('button', { name: /Deal sizes/ })
+		.getByRole('button', { name: /Revenue figures/ })
 		.first()
 		.click();
 	const box = page
@@ -82,7 +82,7 @@ test('a yellow data type can also stop prompts (#50)', async ({ page }) => {
 	await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByTestId('notice')).toBeVisible();
 	await page
-		.getByRole('button', { name: /Deal sizes/ })
+		.getByRole('button', { name: /Revenue figures/ })
 		.first()
 		.click();
 	await expect(

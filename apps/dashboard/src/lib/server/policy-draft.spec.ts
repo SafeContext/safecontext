@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { latestPolicy } from '#lib/server/agent-api/policy.ts';
 import {
 	addDataType,
+	addSuggestedDataType,
 	deleteDataType,
 	discardDraft,
 	DraftError,
@@ -17,7 +18,8 @@ import {
 	setAllowTerms,
 	setShellSkills,
 	setFailMode,
-	setSwapBackTools
+	setSwapBackTools,
+	suggestions
 } from '#lib/server/policy-draft.ts';
 import { prisma } from '#lib/server/prisma.ts';
 
@@ -74,31 +76,26 @@ describe('policy draft', () => {
 	});
 
 	it('moving a pill changes its column, action and place, and counts as a change', async () => {
-		await moveDataType(orgId, 'deal-sizes', 'red', 'secrets');
+		await moveDataType(orgId, 'revenue-figures', 'red', 'secrets');
 		expect(await keysIn('red')).toEqual([
 			'unreleased-roadmap',
-			'deal-sizes',
+			'revenue-figures',
 			'secrets',
 			'customer-personal-data'
 		]);
-		expect(await find('deal-sizes')).toMatchObject({ tier: 'red', action: 'block' });
+		expect(await find('revenue-figures')).toMatchObject({ tier: 'red', action: 'block' });
 		expect((await draftStatus(orgId, await loadDraft(orgId))).changed).toBe(true);
 
-		await moveDataType(orgId, 'deal-sizes', 'yellow', null);
-		expect(await keysIn('yellow')).toEqual([
-			'revenue-figures',
-			'internal-metrics',
-			'customer-names',
-			'deal-sizes'
-		]);
+		await moveDataType(orgId, 'revenue-figures', 'yellow', null);
+		expect(await keysIn('yellow')).toEqual(['customer-names', 'revenue-figures']);
 		// "Make it vague" doesn't offer block, so it gets the column default.
-		expect(await find('deal-sizes')).toMatchObject({ tier: 'yellow', action: 'pseudonymize' });
-		const deal = DEFAULT_DATA_TYPES.find((d) => d.id === 'deal-sizes')!;
-		await saveDataType(orgId, 'deal-sizes', {
+		expect(await find('revenue-figures')).toMatchObject({ tier: 'yellow', action: 'pseudonymize' });
+		const revenue = DEFAULT_DATA_TYPES.find((d) => d.id === 'revenue-figures')!;
+		await saveDataType(orgId, 'revenue-figures', {
 			tier: 'yellow',
-			name: deal.name,
-			description: deal.description,
-			action: deal.action,
+			name: revenue.name,
+			description: revenue.description,
+			action: revenue.action,
 			terms: ''
 		});
 		// Back as published: order within a column alone isn't a change.
@@ -306,5 +303,40 @@ describe('policy draft', () => {
 		expect(draft.dataTypes.some((d) => d.tier === 'green')).toBe(false);
 		// Publishing would drop the green type, so that is an unpublished change.
 		expect((await draftStatus(orgId, draft)).changed).toBe(true);
+	});
+});
+
+// #158: internal metrics and deal sizes aren't in a new policy; the Policy page offers them.
+describe('suggested data types', () => {
+	const suggested = async () => suggestions(await loadDraft(orgId)).map((d) => d.id);
+
+	it('offers the known data types a new policy leaves out', async () => {
+		expect(DEFAULT_DATA_TYPES.map((d) => d.id)).not.toContain('internal-metrics');
+		expect(await suggested()).toEqual(['internal-metrics', 'deal-sizes']);
+	});
+
+	it('adds one with its known id, name and action, at the end of its column', async () => {
+		expect(await addSuggestedDataType(orgId, 'deal-sizes')).toBe('deal-sizes');
+		expect((await keysIn('yellow')).at(-1)).toBe('deal-sizes');
+		expect(await find('deal-sizes')).toMatchObject({
+			name: 'Deal sizes',
+			tier: 'yellow',
+			action: 'generalize'
+		});
+		expect(await suggested()).toEqual(['internal-metrics']);
+		const policy = policyFromDraft(await loadDraft(orgId), 1, new Date());
+		expect(policy.dataTypes.find((d) => d.id === 'deal-sizes')?.action).toBe('generalize');
+	});
+
+	it('refuses one already in the policy, or one that is not a suggestion', async () => {
+		await expect(addSuggestedDataType(orgId, 'deal-sizes')).rejects.toThrow(
+			'already in the policy'
+		);
+		await expect(addSuggestedDataType(orgId, 'secrets')).rejects.toThrow(DraftError);
+	});
+
+	it('offers it again once deleted', async () => {
+		await deleteDataType(orgId, 'deal-sizes');
+		expect(await suggested()).toEqual(['internal-metrics', 'deal-sizes']);
 	});
 });

@@ -140,8 +140,12 @@ Every request and response on both APIs is checked against these schemas.
   the local file tools; §4, #83) and `allow` ("always share": names the models never flag and the
   agent never re-hides, such as the company's own products and vendors; rules and word lists
   still apply; #117). Only green types may `allow`. `defaultPolicy()` has version 0
-  ("never published") and the 7 default data types in `defaults.ts` (yellow and red only: no green
-  defaults since #23, because nothing looks for a green type). The dashboard writes it; the
+  ("never published") and the 5 default data types in `defaults.ts` (yellow and red only: no green
+  defaults since #23, because nothing looks for a green type). Two more known types, internal
+  metrics and deal sizes, aren't in it (#158, decided 3 Dec 2026): the Policy page offers them
+  under "Suggested data types", one click to add with their known id, so tier 1 finds them as
+  before. Revenue figures stay in, since unreleased revenue is inside information for a listed
+  company. The dashboard writes it; the
   agent pulls it, keeps the highest version it has seen, caches it on disk and works offline.
   On the dashboard's Policy page (#23) admins edit a draft (the `DataType`/`TermList` rows and the
   organisation's settings) on a two-column board, yellow and red: the dashboard doesn't offer

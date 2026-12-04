@@ -9,8 +9,11 @@
 //   SC_TIER1_MODEL_DIR=$PWD/ml/models/tier1-onnx SC_TIER2_MODEL=gemma4:e4b-it-q4_K_M \
 //     pnpm --filter @safecontext/agent exec tsx scripts/leak-eval.ts \
 //     [--data ml/data/llm-test/llm-test.jsonl] [--source macrohard-offline] \
-//     [--terms unreleased-roadmap=path/to/codenames.txt] [--name llm-test] [--out ml/results] [--json]
+//     [--terms unreleased-roadmap=path/to/codenames.txt] [--all-known] [--name llm-test] [--out ml/results] [--json]
 //
+// Only items of data types the policy protects are scored (#158): the default policy doesn't hide
+// internal metrics or deal sizes, so those items are counted apart, not as leaks. `--all-known`
+// adds every known data type to the policy (as before #158), to compare with older reports.
 // Paths are relative to the repo root. Tiers 1 and 2 are on when their SC_TIER1_* / SC_TIER2_*
 // settings are set, as for the agent itself. `--terms` adds a term list to the default policy
 // (one term per line, or a JSON array), like a company's own list from the dashboard.
@@ -21,7 +24,7 @@ import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { defaultPolicy, Policy } from '@safecontext/policy';
+import { defaultPolicy, KNOWN_DATA_TYPES, Policy } from '@safecontext/policy';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const agentDir = fileURLToPath(new URL('../', import.meta.url));
@@ -74,7 +77,15 @@ const lists = all('terms').map((spec) => {
 	const terms = raw.startsWith('[') ? (JSON.parse(raw) as string[]) : raw.split('\n').map((t) => t.trim());
 	return { dataTypeId, terms: terms.filter(Boolean) };
 });
-const policy = Policy.parse({ ...base, version: 1, lists: [...base.lists, ...lists] });
+const allKnown = args.includes('--all-known');
+const policy = Policy.parse({
+	...base,
+	version: 1,
+	dataTypes: allKnown ? KNOWN_DATA_TYPES : base.dataTypes,
+	lists: [...base.lists, ...lists]
+});
+/** Data types the policy hides. Items of any other type aren't leaks: the policy lets them through. */
+const hiddenTypes = new Set(policy.dataTypes.filter((d) => d.action !== 'allow').map((d) => d.id));
 const tmp = mkdtempSync(join(os.tmpdir(), 'sc-leak-eval-'));
 const policyFile = join(tmp, 'policy.json');
 writeFileSync(policyFile, JSON.stringify(policy));
@@ -141,15 +152,19 @@ try {
 	rmSync(tmp, { recursive: true, force: true });
 }
 
-// Scores.
-const items = results.flatMap((r) => r.spans);
+// Scores, over the data types the policy hides.
+const items = results.flatMap((r) => r.spans).filter((s) => hiddenTypes.has(s.label));
 const caught = items.filter((s) => !s.leaked).length;
+const allowed = results.flatMap((r) => r.spans).filter((s) => !hiddenTypes.has(s.label));
 // Withholding a whole document hides every item in it, so also score detection on its own.
-const checkedItems = results.filter((r) => !r.withheld).flatMap((r) => r.spans);
+const checkedItems = results
+	.filter((r) => !r.withheld)
+	.flatMap((r) => r.spans)
+	.filter((s) => hiddenTypes.has(s.label));
 const detected = checkedItems.filter((s) => !s.leaked).length;
 const safe = results.filter((r) => r.safe);
 const byLabel = new Map<string, { n: number; caught: number; missed: string[] }>();
-for (const s of items) {
+for (const s of [...items, ...allowed]) {
 	const row = byLabel.get(s.label) ?? { n: 0, caught: 0, missed: [] };
 	row.n++;
 	if (s.leaked) row.missed.push(s.text);
@@ -180,8 +195,11 @@ const summary = {
 	tier2,
 	termLists: lists.map((l) => ({ dataTypeId: l.dataTypeId, terms: l.terms.length })),
 	documents: results.length,
+	policy: allKnown ? 'all known data types' : 'default',
 	items: items.length,
 	caught,
+	notInPolicy: allowed.length,
+	notInPolicyStillHidden: allowed.filter((s) => !s.leaked).length,
 	checkedItems: checkedItems.length,
 	detected,
 	safeDocuments: safe.length,
@@ -199,13 +217,18 @@ const md = [
 	'`/v1/tool-output` as a `Read` result; an item counts as caught when its exact text is no longer in',
 	'what Claude would see.',
 	'',
-	`- **Data:** \`${summary.data}\`${source ? `, source \`${source}\`` : ''}: ${results.length} documents, ${items.length} sensitive items, ${safe.length} safe documents`,
-	`- **Agent:** commit \`${commit}\`, tier 1 ${tier1}, tier 2 ${tier2}, default policy${lists.length ? ` + term lists (${lists.map((l) => `${l.dataTypeId}: ${l.terms.length} terms`).join(', ')})` : ''}`,
+	`- **Data:** \`${summary.data}\`${source ? `, source \`${source}\`` : ''}: ${results.length} documents, ${items.length + allowed.length} sensitive items, ${safe.length} safe documents`,
+	`- **Agent:** commit \`${commit}\`, tier 1 ${tier1}, tier 2 ${tier2}, ${allKnown ? 'default policy plus every known data type' : 'default policy'}${lists.length ? ` + term lists (${lists.map((l) => `${l.dataTypeId}: ${l.terms.length} terms`).join(', ')})` : ''}`,
 	`- **Machine:** ${chip}`,
 	'',
 	'| | |',
 	'| --- | ---: |',
-	`| **Items caught** | **${caught}/${items.length} (${percent(caught, items.length)})** |`,
+	`| **Items caught** (data types the policy hides) | **${caught}/${items.length} (${percent(caught, items.length)})** |`,
+	...(allowed.length
+		? [
+				`| Items of types the policy lets through (not scored) | ${allowed.length}, ${summary.notInPolicyStillHidden} hidden anyway |`
+			]
+		: []),
 	`| Items caught in documents that weren't withheld | ${detected}/${checkedItems.length} (${percent(detected, checkedItems.length)}) |`,
 	`| Safe documents changed | ${summary.safeChanged}/${safe.length} |`,
 	`| Documents withheld (check couldn't finish) | ${summary.withheld}/${results.length} |`,
@@ -217,7 +240,9 @@ const md = [
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(
 			([label, v]) =>
-				`| ${label} | ${v.caught}/${v.n} (${percent(v.caught, v.n)}) | ${[...new Set(v.missed)]
+				`| ${label}${hiddenTypes.has(label) ? '' : ' (let through)'} | ${v.caught}/${v.n} (${percent(v.caught, v.n)}) | ${[
+					...new Set(v.missed)
+				]
 					.slice(0, 8)
 					.map((t) => `\`${t.replaceAll('|', '\\|').replaceAll('`', "'")}\``)
 					.join(', ')} |`

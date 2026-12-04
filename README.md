@@ -52,8 +52,12 @@ most, or add its own). Only what Safe Context protects is listed: anything else 
 
 | Traffic light | Data types |
 | --- | --- |
-| 🟡 Make it vague | Revenue figures, internal metrics, deal sizes, customer names (which companies are clients) |
+| 🟡 Make it vague | Revenue figures, customer names (which companies are clients) |
 | 🔴 Never share | Unreleased roadmap, API keys & secrets, customer personal data |
+
+**Suggested, not hidden by default** ([#158](https://github.com/SafeContext/safecontext/issues/158)):
+internal metrics and deal sizes. Hiding them cost Claude the most work (it can't reason with a
+number it can't see) for the least risk. IT adds either back with one click on the Policy page.
 
 **People's names are not sensitive** (decided on
 [#2](https://github.com/SafeContext/safecontext/issues/2), built in

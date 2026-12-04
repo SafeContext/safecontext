@@ -58,7 +58,7 @@ export const SCENARIOS: Scenario[] = [
 		expect: 'clean',
 		hides: ['jane.doe@northwind.com', '4242 4242 4242 4242', '+44 20 7946 0958'],
 		why: 'Ask Claude to "read the checkout error log and work out why payments fail". The log has customer emails, card numbers and a phone number; Claude gets labelled placeholders such as ⟪customer_personal_data_1⟫ instead.',
-		gap: 'Tier 1 tags "404 4ms" as a metric, so Claude sees a placeholder with the hint "a few hundred ms", which is wrong (it is at least marked as hidden now). It also tags one account id as personal data.'
+		gap: 'Tier 1 also tags the account ids (acc_7731 and so on) as personal data, so Claude can\'t tell which account failed.'
 	},
 	{
 		persona: 'dev',
@@ -183,9 +183,8 @@ export const SCENARIOS: Scenario[] = [
 		kind: 'read',
 		file: 'metrics/weekly-update-2026-w44.md',
 		expect: 'clean',
-		hides: ['$4.2M', '48,200'],
-		why: 'Ask "turn this week\'s update into three bullet points". Revenue and metrics are "make it vague": Claude sees ⟪revenue_figure_1: over $4M⟫ rather than the exact figure, and a file it writes gets the exact figures back.',
-		gap: 'Some hints say little: in "churn rose to 2.9% from 2.4%" both values get "single digits". Claude can still tell they are two different values.'
+		hides: ['$4.2M'],
+		why: 'Ask "turn this week\'s update into three bullet points". Revenue is "make it vague": Claude sees ⟪revenue_figure_1: over $4M⟫ rather than the exact figure, and a file it writes gets the exact figure back. Usage numbers such as 48,200 weekly active users go through: internal metrics aren\'t hidden by default (#158), so Claude can do sums with them. IT can add them back on the Policy page.'
 	},
 	{
 		persona: 'pm',
@@ -234,7 +233,7 @@ export const SCENARIOS: Scenario[] = [
 		file: 'deals/northwind-renewal.md',
 		expect: 'clean',
 		hides: ['Northwind', 'procurement@northwind.com'],
-		why: 'Ask "help me plan Thursday\'s call". The customer, their procurement email and the deal size are hidden or made vague.'
+		why: 'Ask "help me plan Thursday\'s call". The customer and their procurement email are hidden. The deal size and discount go through: deal sizes aren\'t hidden by default (#158).'
 	},
 	{
 		persona: 'sales',

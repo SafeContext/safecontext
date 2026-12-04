@@ -1,6 +1,6 @@
 """Data type ids used as span labels.
 
-Mirror of `DEFAULT_DATA_TYPES` in `packages/policy/src/defaults.ts` (the single source of truth).
+Mirror of `KNOWN_DATA_TYPES` in `packages/policy/src/defaults.ts` (the single source of truth).
 `tests/test_labels.py` fails if the two drift apart. The defaults are still a proposal (issue #2,
 SPEC.md §7.3), so expect this list to change; labels are always data type *ids*, never names.
 """

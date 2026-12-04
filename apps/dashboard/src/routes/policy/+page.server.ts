@@ -7,6 +7,7 @@ import { isBoardTier } from '#lib/policy-board.ts';
 import { currentOrganization } from '#lib/server/current-org.ts';
 import {
 	addDataType,
+	addSuggestedDataType,
 	deleteDataType,
 	discardDraft,
 	DraftError,
@@ -18,7 +19,8 @@ import {
 	setFailMode,
 	setSwapBackTools,
 	setAllowTerms,
-	setShellSkills
+	setShellSkills,
+	suggestions
 } from '#lib/server/policy-draft.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -35,6 +37,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 			)
 		},
 		status,
+		suggestions: suggestions(draft).map(({ id, name, description }) => ({
+			key: id,
+			name,
+			description
+		})),
 		canEdit: locals.admin?.role === 'admin',
 		localTools: [...LOCAL_SWAP_BACK_TOOLS] as string[],
 		neverTools: [...NEVER_SWAP_BACK_TOOLS] as string[]
@@ -104,6 +111,14 @@ export const actions: Actions = {
 				terms: text(form, 'terms'),
 				stopsPrompts: form.get('stopsPrompts') === 'on'
 			})
+		}));
+	},
+
+	addSuggested: async ({ request }) => {
+		const { organizationId } = editor();
+		const form = await request.formData();
+		return edit(async () => ({
+			added: await addSuggestedDataType(organizationId, text(form, 'key'))
 		}));
 	},
 

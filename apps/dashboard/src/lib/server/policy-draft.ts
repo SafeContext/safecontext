@@ -13,6 +13,7 @@ import {
 	ShellSkills,
 	FailMode,
 	Policy,
+	SUGGESTED_DATA_TYPES,
 	SwapBack,
 	type Action,
 	type Tier
@@ -339,6 +340,46 @@ export async function addDataType(
 			}
 		});
 		await saveTerms(tx, created.id, terms);
+	});
+	return key;
+}
+
+/**
+ * Known data types the draft doesn't have (#158): internal metrics and deal sizes aren't hidden
+ * by default, and the Policy page offers them back.
+ */
+export function suggestions(draft: Draft): typeof SUGGESTED_DATA_TYPES {
+	const keys = new Set(draft.dataTypes.map((d) => d.key));
+	return SUGGESTED_DATA_TYPES.filter((dt) => !keys.has(dt.id));
+}
+
+/**
+ * Adds a suggested data type with its known id, name, description and action, at the end of
+ * its column. The known id and name are what tier 1 recognises it by.
+ */
+export async function addSuggestedDataType(organizationId: string, key: string): Promise<string> {
+	const dt = SUGGESTED_DATA_TYPES.find((d) => d.id === key);
+	if (!dt) throw new DraftError('That data type is not one of the suggestions.');
+	const existing = await prisma.dataType.findMany({
+		where: { organizationId },
+		select: { key: true, tier: true, position: true }
+	});
+	if (existing.some((e) => e.key === key))
+		throw new DraftError(`${dt.name} is already in the policy.`);
+	await assertNameFree(organizationId, dt.name);
+	const position =
+		Math.max(-1, ...existing.filter((e) => e.tier === dt.tier).map((e) => e.position)) + 1;
+	await prisma.dataType.create({
+		data: {
+			organizationId,
+			key,
+			name: dt.name,
+			description: dt.description,
+			examples: dt.examples,
+			tier: dt.tier,
+			action: dt.action,
+			position
+		}
 	});
 	return key;
 }
