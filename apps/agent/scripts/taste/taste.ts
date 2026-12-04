@@ -241,6 +241,52 @@ function pluginOnPort(dest: string, port: number): string {
 	return dest;
 }
 
+interface HooksFile {
+	hooks: Record<string, { hooks: { type: string; url?: string; command?: string; args?: string[] }[] }[]>;
+}
+
+/**
+ * Before any session, in every mode: the plugin copy, run the way a safe session runs it, talks
+ * only to the agent under test. Every HTTP hook goes to its port, and the SessionStart command,
+ * given a safe session's environment (claudeEnv), prints exactly what that agent's
+ * GET /v1/session-start sends. A hook of any other kind stops the run until this check covers it.
+ */
+async function checkPlugin(agent: Agent): Promise<void> {
+	const env = claudeEnv(agent.port);
+	env.CLAUDE_PLUGIN_ROOT = agent.plugin;
+	// Checked before running the script, so a wrong environment never sends this check to 4747.
+	if (env.SC_AGENT_PORT !== String(agent.port))
+		throw new Error(`safe sessions would get SC_AGENT_PORT=${env.SC_AGENT_PORT}, not the test agent's ${agent.port}`);
+	const mentions = env.CLAUDE_CODE_DISABLE_FILE_MENTIONS === '1' ? 1 : 0;
+	const res = await fetch(`http://127.0.0.1:${agent.port}/v1/session-start?mentions=${mentions}`, {
+		signal: AbortSignal.timeout(10_000)
+	});
+	const expected = (await res.text()).trim();
+	if (!res.ok || !expected) throw new Error(`the test agent's /v1/session-start answered ${res.status}`);
+	const { hooks } = JSON.parse(readFileSync(join(agent.plugin, 'hooks/hooks.json'), 'utf8')) as HooksFile;
+	let sessionStart = 0;
+	for (const [event, groups] of Object.entries(hooks))
+		for (const hook of groups.flatMap((g) => g.hooks)) {
+			if (hook.type === 'http') {
+				if (!hook.url?.startsWith(`http://127.0.0.1:${agent.port}/`))
+					throw new Error(`the plugin copy's ${event} hook goes to ${hook.url}, not port ${agent.port}`);
+			} else if (hook.type === 'command' && event === 'SessionStart' && hook.command) {
+				const root = (s: string) => s.replaceAll('${CLAUDE_PLUGIN_ROOT}', agent.plugin);
+				const out = execFileSync(root(hook.command), (hook.args ?? []).map(root), {
+					env,
+					encoding: 'utf8',
+					timeout: 10_000
+				}).trim();
+				if (out !== expected)
+					throw new Error(
+						`the plugin copy's SessionStart hook doesn't print the test agent's session-start text (got ${JSON.stringify(out.slice(0, 200))})`
+					);
+				sessionStart++;
+			} else throw new Error(`the plugin copy has a ${hook.type} hook on ${event} that checkPlugin doesn't check`);
+		}
+	if (sessionStart === 0) throw new Error('the plugin copy has no SessionStart command hook to check');
+}
+
 /** What Claude would see if it read `file`: the agent's PostToolUse answer for a Read. */
 async function cleaned(agent: Agent, file: string, content: string, session: string): Promise<string> {
 	const lines = content.split('\n').length;
@@ -348,14 +394,27 @@ function limitIn(text: string): void {
 		);
 }
 
+/**
+ * The environment `claude -p` gets: none of our SC_* settings, except SC_AGENT_PORT for a safe
+ * session. The plugin's SessionStart hook is a command (plugin/scripts/agent-status.sh), not a URL
+ * pluginOnPort can rewrite, and it reads the port from SC_AGENT_PORT (default 4747). Without it, a
+ * safe session would get its session-start text from whatever agent is on 4747, not the one under
+ * test. Raw sessions and the judge get no SC_* variable at all.
+ */
+function claudeEnv(agentPort?: number): Record<string, string | undefined> {
+	const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SC_')));
+	env.CLAUDE_CODE_DISABLE_FILE_MENTIONS = '1';
+	if (agentPort !== undefined) env.SC_AGENT_PORT = String(agentPort);
+	return env;
+}
+
 function claude(
 	argv: string[],
 	cwd: string,
-	timeoutMs: number
+	timeoutMs: number,
+	env = claudeEnv()
 ): Promise<{ out: string; code: number | null; err: string }> {
 	if (dryRun) throw new Error('a dry run never calls Claude');
-	const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SC_')));
-	env.CLAUDE_CODE_DISABLE_FILE_MENTIONS = '1';
 	return new Promise((resolve, reject) => {
 		const child = spawn(claudeBin, argv, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		let out = '';
@@ -371,7 +430,8 @@ function claude(
 	});
 }
 
-async function session(task: Task, folder: string, plugin: string | undefined): Promise<StreamEvent[]> {
+/** `agent`: a safe session, with the plugin copy on the agent under test. Raw sessions have neither. */
+async function session(task: Task, folder: string, agent: Agent | undefined): Promise<StreamEvent[]> {
 	const argv = [
 		'-p',
 		task.prompt,
@@ -389,8 +449,8 @@ async function session(task: Task, folder: string, plugin: string | undefined): 
 		'--allowedTools',
 		...ALLOWED_TOOLS
 	];
-	if (plugin) argv.push('--plugin-dir', plugin);
-	const { out, code, err } = await claude(argv, folder, 900_000);
+	if (agent) argv.push('--plugin-dir', agent.plugin);
+	const { out, code, err } = await claude(argv, folder, 900_000, claudeEnv(agent?.port));
 	const events = out.split('\n').flatMap((l) => {
 		if (!l.trim().startsWith('{')) return [];
 		try {
@@ -462,7 +522,7 @@ async function runOne(task: Task, side: Side, agent: Agent | undefined): Promise
 		events = [];
 		for (let attempt = 0; attempt < 2 && events.length === 0; attempt++) {
 			try {
-				events = await session(task, folder, side === 'safe' ? agent!.plugin : undefined);
+				events = await session(task, folder, side === 'safe' ? agent! : undefined);
 			} catch (e) {
 				if (e instanceof UsageLimit) throw e;
 				error = e;
@@ -757,6 +817,8 @@ const agent = await startAgent();
 let scored: Scored[] = [];
 let stoppedAtLimit = false;
 try {
+	await checkPlugin(agent);
+	console.error(`The plugin copy's hooks, SessionStart included, go to the test agent on port ${agent.port}`);
 	const hidden = await sensitivity(agent);
 	for (const role of Object.keys(FOLDERS) as Persona[]) {
 		const clean = tasks.filter((t) => t.persona === role && hidden.get(t.id) === 0).length;
