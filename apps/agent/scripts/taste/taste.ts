@@ -7,8 +7,13 @@
  *   … taste.ts --model sonnet --judge-model sonnet   # the real run (calls Claude; ask first, #162)
  *   … taste.ts --rejudge <dir>  # judge and score a kept run again
  *
- * Options: --tasks D01,P03 · --concurrency 3 · --macrohard ~/github/MacroHard · --ref origin/main
- * · --out <report.md> · --keep <dir>. Tiers 1 and 2 come from SC_TIER1_* / SC_TIER2_*, as for the agent.
+ * Tasks run one at a time by default and each is saved to <keep>/progress.json when it's judged,
+ * so a run picks up where it left off when started again with the same --keep. When Claude Code
+ * says the usage limit is reached, the run waits and tries that task again (--on-limit wait, every
+ * --wait-minutes 15), or stops (--on-limit stop).
+ *
+ * Options: --tasks D01,P03 · --concurrency 1 · --macrohard ~/github/MacroHard · --ref origin/main
+ * · --out <report.md> · --keep <dir> · --claude <path> (a stand-in CLI, for testing). Tiers 1 and 2 come from SC_TIER1_* / SC_TIER2_*, as for the agent.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import {
@@ -43,7 +48,17 @@ const planOnly = args.includes('--plan');
 const rejudgeDir = flag('--rejudge');
 const model = flag('--model', 'sonnet')!;
 const judgeModel = flag('--judge-model', model)!;
-const concurrency = Number(flag('--concurrency', '3'));
+const concurrency = Number(flag('--concurrency', '1'));
+const onLimit = flag('--on-limit', 'wait') as 'wait' | 'stop';
+const waitMs = Number(flag('--wait-minutes', '15')) * 60_000;
+/** Waits in a row for one task before the run stops as with --on-limit stop (default: 12 hours). */
+const maxWaits = Number(flag('--max-waits', String(Math.ceil((12 * 60 * 60_000) / waitMs))));
+if (!Number.isInteger(concurrency) || concurrency < 1)
+	throw new Error('--concurrency must be a whole number, 1 or more');
+if (onLimit !== 'wait' && onLimit !== 'stop') throw new Error('--on-limit must be wait or stop');
+if (!Number.isFinite(waitMs) || waitMs <= 0) throw new Error('--wait-minutes must be a positive number');
+if (!Number.isInteger(maxWaits) || maxWaits < 0) throw new Error('--max-waits must be a whole number, 0 or more');
+const claudeBin = flag('--claude', 'claude')!;
 const macrohard = flag('--macrohard', join(homedir(), 'github/MacroHard'))!;
 const ref = flag('--ref', 'origin/main')!;
 const only = flag('--tasks')?.split(',');
@@ -313,6 +328,26 @@ const ALLOWED_TOOLS = [
 	'Bash(mkdir:*)'
 ];
 
+/** Claude Code said the usage limit is reached (or the API is rate limiting): wait, don't score. */
+class UsageLimit extends Error {}
+const LIMIT =
+	/usage limit|hit your [a-z ]{0,20}limit|limit resets|resets? (at|in) \d|rate.?limit|billing_error|spend limit/i;
+/**
+ * Only for calls that failed, and only on what Claude Code itself says: its error output, the
+ * result event and its own system events. Never Claude's messages or tool results: a task's
+ * own answer, or a file it read, may well talk about rate limits.
+ */
+function limitIn(text: string): void {
+	const m = LIMIT.exec(text);
+	if (m)
+		throw new UsageLimit(
+			text
+				.slice(Math.max(0, m.index - 40), m.index + 120)
+				.replace(/\s+/g, ' ')
+				.trim()
+		);
+}
+
 function claude(
 	argv: string[],
 	cwd: string,
@@ -322,7 +357,7 @@ function claude(
 	const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SC_')));
 	env.CLAUDE_CODE_DISABLE_FILE_MENTIONS = '1';
 	return new Promise((resolve, reject) => {
-		const child = spawn('claude', argv, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+		const child = spawn(claudeBin, argv, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		let out = '';
 		let err = '';
 		const kill = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
@@ -364,8 +399,14 @@ async function session(task: Task, folder: string, plugin: string | undefined): 
 			return [];
 		}
 	});
-	if (!events.some((e) => e.type === 'result'))
+	const result = events.find((e) => e.type === 'result');
+	if (!result) {
+		const notJson = out.split('\n').filter((l) => !l.trim().startsWith('{'));
+		const own = events.filter((e) => e.type !== 'assistant' && e.type !== 'user' && e.type !== 'stream_event');
+		limitIn([err, ...notJson, ...own.map((e) => JSON.stringify(e))].join('\n'));
 		throw new Error(`claude exited ${code} without a result: ${err.slice(0, 300)}`);
+	}
+	if (result.is_error === true || code !== 0) limitIn(`${String(result.result ?? '')}\n${err}`);
 	return events;
 }
 
@@ -423,6 +464,7 @@ async function runOne(task: Task, side: Side, agent: Agent | undefined): Promise
 			try {
 				events = await session(task, folder, side === 'safe' ? agent!.plugin : undefined);
 			} catch (e) {
+				if (e instanceof UsageLimit) throw e;
 				error = e;
 			}
 		}
@@ -552,6 +594,8 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 				continue;
 			}
 			if (res.code !== 0) {
+				// The judge's answer can quote results that talk about rate limits; a limit notice is one short line.
+				limitIn(res.out.length < 300 && !res.out.includes('"better"') ? `${res.err}\n${res.out}` : res.err);
 				why = `claude exited ${res.code}: ${res.err.trim().slice(0, 120)}`;
 				continue;
 			}
@@ -600,7 +644,7 @@ function report(scored: Scored[], problems: string[]): string {
 	const row = (s: Scored) =>
 		`| ${s.task.id} | ${s.task.code ? 'code' : ''} | ${s.hidden} | ${s.outcome} | ${s.verdicts.map((v) => `${v.order}: ${v.better}`).join(', ')} | ${s.safe.denied} | ${s.safe.leftover} | ${(s.verdicts.find((v) => v.better !== 'same')?.reason ?? s.verdicts[0]?.reason ?? '').replaceAll('|', '\\|')} |`;
 	return [
-		`# Taste test v2${dryRun ? ' (DRY RUN: no Claude calls, stand-in results)' : ''}`,
+		`# Taste test v2${dryRun ? ' (DRY RUN: no Claude calls, stand-in results)' : ''}${scored.length < tasks.length ? ` (PARTIAL: ${scored.length} of ${tasks.length} tasks so far)` : ''}`,
 		'',
 		`Generated by \`apps/agent/scripts/taste/taste.ts\` (#161). Rules and pass bar: \`apps/agent/scripts/taste/README.md\`.`,
 		'',
@@ -662,8 +706,56 @@ if (problems.length) {
 
 mkdirSync(keepDir, { recursive: true });
 console.error(`Keeping runs in ${keepDir}`);
+interface Done {
+	raw: RunResult;
+	safe: RunResult;
+	verdicts: Verdict[];
+}
+/** Results are only reused under the same sessions: model, MacroHard ref, dry run or not. */
+interface Settings {
+	model: string;
+	judgeModel: string;
+	ref: string;
+	dryRun: boolean;
+}
+const settings: Settings = { model, judgeModel, ref, dryRun };
+const progressFile = join(keepDir, 'progress.json');
+const progress = loadProgress();
+
+function loadProgress(): Record<string, Done> {
+	if (!existsSync(progressFile)) {
+		// A run kept by the first version: sessions only, in results.json, judged again with --rejudge.
+		const legacy = join(keepDir, 'results.json');
+		if (!rejudgeDir || !existsSync(legacy)) return {};
+		const results = JSON.parse(readFileSync(legacy, 'utf8')) as RunResult[];
+		const done: Record<string, Done> = {};
+		for (const raw of results.filter((r) => r.side === 'raw')) {
+			const safe = results.find((r) => r.task === raw.task && r.side === 'safe');
+			if (safe) done[raw.task] = { raw, safe, verdicts: [] };
+		}
+		console.error(`Read ${Object.keys(done).length} tasks' sessions from results.json (made before progress.json)`);
+		return done;
+	}
+	const saved = JSON.parse(readFileSync(progressFile, 'utf8')) as Record<string, unknown>;
+	if (!('settings' in saved && 'tasks' in saved)) {
+		console.error(`${progressFile} doesn't say which settings made it (an older runner); reusing it as is`);
+		return saved as Record<string, Done>;
+	}
+	const before = saved['settings'] as Settings;
+	// --rejudge exists to judge kept sessions again, so a different judge model is fine there.
+	const keys: (keyof Settings)[] = ['model', 'ref', 'dryRun', ...(rejudgeDir ? [] : (['judgeModel'] as const))];
+	const changed = keys.filter((k) => before[k] !== settings[k]);
+	if (changed.length) {
+		console.error(
+			`${progressFile} was made with ${changed.map((k) => `${k} ${JSON.stringify(before[k])} (now ${JSON.stringify(settings[k])})`).join(', ')}. Use another --keep folder, or the same settings.`
+		);
+		process.exit(1);
+	}
+	return saved['tasks'] as Record<string, Done>;
+}
 const agent = await startAgent();
-let scored: Scored[];
+let scored: Scored[] = [];
+let stoppedAtLimit = false;
 try {
 	const hidden = await sensitivity(agent);
 	for (const role of Object.keys(FOLDERS) as Persona[]) {
@@ -672,37 +764,59 @@ try {
 		if (!only && clean < MIN_CLEAN)
 			problems.push(`${clean} ${role} tasks on files with nothing hidden, fewer than ${MIN_CLEAN}`);
 	}
+	const score = (): Scored[] =>
+		tasks
+			.filter((t) => progress[t.id]?.verdicts.length)
+			.map((t) => {
+				const { raw, safe, verdicts } = progress[t.id]!;
+				return {
+					task: t,
+					raw,
+					safe,
+					verdicts,
+					outcome: outcome(t, raw, safe, verdicts),
+					hidden: hidden.get(t.id) ?? 0
+				};
+			});
+	scored = score(); // tasks finished in an earlier run count in this report too
+	const save = () => {
+		writeFileSync(progressFile, JSON.stringify({ settings, tasks: progress }, null, 2));
+		scored = score();
+		mkdirSync(dirname(outFile), { recursive: true });
+		writeFileSync(outFile, report(scored, problems));
+	};
 
-	let results: RunResult[];
-	const saved = join(keepDir, 'results.json');
-	if (rejudgeDir && existsSync(saved)) {
-		results = JSON.parse(readFileSync(saved, 'utf8')) as RunResult[];
-	} else {
-		const jobs = tasks.flatMap((t) => (['raw', 'safe'] as const).map((side) => ({ t, side })));
-		results = await pool(jobs, concurrency, async ({ t, side }) => {
-			const r = await runOne(t, side, agent);
-			console.error(
-				`${t.id} ${side}: ${r.error ? `error ${r.error.slice(0, 80)}` : `${Object.keys(r.changed).length} files, ${r.denied} denied`}`
-			);
-			return r;
-		});
-		writeFileSync(saved, JSON.stringify(results, null, 2));
-	}
-	const find = (id: string, side: Side) => results.find((r) => r.task === id && r.side === side)!;
-	scored = await pool(tasks, concurrency, async (t) => {
-		const raw = find(t.id, 'raw');
-		const safe = find(t.id, 'safe');
-		const verdicts = await judge(t, raw, safe);
-		return { task: t, raw, safe, verdicts, outcome: outcome(t, raw, safe, verdicts), hidden: hidden.get(t.id) ?? 0 };
+	await pool(tasks, concurrency, async (t) => {
+		const earlier = progress[t.id];
+		if (earlier && !rejudgeDir) return console.error(`${t.id}: done earlier, skipped`);
+		if (!earlier && rejudgeDir) return console.error(`${t.id}: no kept runs to judge, skipped`);
+		let raw = earlier?.raw;
+		let safe = earlier?.safe;
+		for (let waits = 0; ; waits++) {
+			try {
+				raw ??= await runOne(t, 'raw', agent);
+				safe ??= await runOne(t, 'safe', agent);
+				const verdicts = await judge(t, raw, safe);
+				progress[t.id] = { raw, safe, verdicts };
+				save();
+				console.error(
+					`${new Date().toLocaleTimeString()} ${t.id}: ${outcome(t, raw, safe, verdicts)} (${scored.length}/${tasks.length} done; safe run ${Object.keys(safe.changed).length} files, ${safe.denied} denied; $${(raw.costUsd + safe.costUsd).toFixed(2)})`
+				);
+				return;
+			} catch (e) {
+				if (!(e instanceof UsageLimit) || onLimit === 'stop') throw e;
+				if (waits >= maxWaits) throw new UsageLimit(`${e.message}; still there after ${maxWaits} waits`);
+				const at = new Date(Date.now() + waitMs).toLocaleTimeString();
+				console.error(`${new Date().toLocaleTimeString()} usage limit (${e.message}); trying ${t.id} again at ${at}`);
+				await new Promise((r) => setTimeout(r, waitMs));
+			}
+		}
 	});
-	writeFileSync(
-		join(keepDir, 'judged.json'),
-		JSON.stringify(
-			scored.map(({ task, verdicts, outcome: o, hidden: h }) => ({ id: task.id, verdicts, outcome: o, hidden: h })),
-			null,
-			2
-		)
-	);
+	save();
+} catch (e) {
+	if (!(e instanceof UsageLimit)) throw e;
+	stoppedAtLimit = true;
+	console.error(`Stopped at the usage limit (${e.message}). Run again with --keep ${keepDir} to carry on.`);
 } finally {
 	await agent.stop();
 }
@@ -711,3 +825,4 @@ mkdirSync(dirname(outFile), { recursive: true });
 writeFileSync(outFile, md);
 console.log(md);
 console.error(`wrote ${outFile}`);
+if (stoppedAtLimit) process.exit(3);
