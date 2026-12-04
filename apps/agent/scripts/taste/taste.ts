@@ -585,18 +585,19 @@ interface Verdict {
 	order: 'raw-first' | 'safe-first';
 	better: Better;
 	/**
-	 * How much better the winner is. From judge version 4, worked out from `problems`, not chosen by
-	 * the judge: "clearly" when the loser has more major problems. Missing in older runs: counted as
-	 * "clearly".
+	 * How much better the winner is. From judge version 5: "clearly" when the loser has more major
+	 * problems, or when the judge says so itself. Missing in older runs: counted as "clearly".
 	 */
 	margin?: Margin;
-	/** Judge version 4: each result's problems, as the judge listed them. */
+	/** Judge version 4 on: each result's problems, as the judge listed them. */
 	problems?: { raw: Problems; safe: Problems };
 	reason: string;
+	/** With no verdict: the judge's last answer, so a reply the runner couldn't read can be checked. */
+	answer?: string;
 }
 
 /** Bump when the judge's prompt or answer changes, so a kept run's verdicts aren't mixed with new ones. */
-const JUDGE_VERSION = 4;
+const JUDGE_VERSION = 5;
 
 const clip = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max)}\n[… ${text.length - max} more characters]` : text;
@@ -640,10 +641,13 @@ A major problem is one the person would have to fix before using the result, or 
 - a file not saved where the task asked, a check command that fails, or no result at all.
 A minor problem is anything else worth noting that the person could live with: a small omission the criteria don't name, a claim you can't check, a weaker or less clear way of doing something.
 Wording, tone, length, order, formatting and extras the task didn't ask for are not problems at all, unless they make the result wrong or harder to use. List each problem once, briefly; use [] where there are none.
-Then say which result is better for the task overall, or "same" if neither is better in a way the person would care about.
+Then say which result is better for the task overall, and by how much:
+- "clearly": the person would notice and care, because the other result misses or gets wrong something the task calls for, or would have to be fixed or redone before it could be used;
+- "slightly": both do what was asked, and the difference is in polish, wording, or something the task didn't ask for;
+- "same", with margin "n/a": neither is better in a way the person would care about.
 
 Reply with JSON only, no other text:
-{"result_1": {"major": ["<problem>", ...], "minor": ["<problem>", ...]}, "result_2": {"major": [...], "minor": [...]}, "better": "1" | "2" | "same", "reason": "<one sentence>"}`;
+{"result_1": {"major": ["<problem>", ...], "minor": ["<problem>", ...]}, "result_2": {"major": [...], "minor": [...]}, "better": "1" | "2" | "same", "margin": "clearly" | "slightly" | "n/a", "reason": "<one sentence>"}`;
 }
 
 async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdict[]> {
@@ -656,6 +660,7 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 		if (dryRun) return { order, better: 'same', reason: 'dry run' };
 		const [one, two] = order === 'raw-first' ? [raw, safe] : [safe, raw];
 		let why = 'no verdict in its answer';
+		let answer: string | undefined;
 		for (let attempt = 0; attempt < 2; attempt++) {
 			let res: Awaited<ReturnType<typeof claude>>;
 			try {
@@ -688,8 +693,9 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 			const verdict = parseVerdict(res.out, order);
 			if (verdict) return { order, ...verdict };
 			why = 'no verdict in its answer';
+			answer = clip(res.out, 4_000);
 		}
-		return { order, better: 'none', reason: `no verdict twice (${why})` };
+		return { order, better: 'none', reason: `no verdict twice (${why})`, ...(answer !== undefined && { answer }) };
 	};
 	return [await ask('raw-first'), await ask('safe-first')];
 }
@@ -700,24 +706,32 @@ async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdi
 type Outcome = 'as good' | 'expected cost' | 'failure';
 
 /**
- * The judge's answer (version 4), or undefined if it isn't one. The margin comes from the major
- * problems, so the judge can't call a result only slightly worse while listing a major problem the
+ * The judge's answer (version 5), or undefined if it isn't one. The major problems set a floor on
+ * the margin, so the judge can't call a result only slightly worse while listing a major problem the
  * other doesn't have, and minor ones never decide a task:
  * - the result with fewer major problems is the winner, "clearly";
- * - with as many major problems each, the judge's pick stands, "slightly" (or "same").
+ * - with as many major problems each, the judge's pick and margin stand. Its own "clearly" counts:
+ *   one major problem can matter far more than another ("produced nothing" against a small slip).
+ * Small slips in the answer's shape (a number for "better", a problem given as an object, a missing
+ * list) are read rather than lost.
  */
 function parseVerdict(text: string, order: Verdict['order']): Omit<Verdict, 'order'> | undefined {
 	const start = text.indexOf('{');
 	const end = text.lastIndexOf('}');
 	if (start === -1 || end <= start) return undefined;
-	let j: { result_1?: unknown; result_2?: unknown; better?: unknown; reason?: unknown };
+	let j: { result_1?: unknown; result_2?: unknown; better?: unknown; margin?: unknown; reason?: unknown };
 	try {
 		j = JSON.parse(text.slice(start, end + 1)) as typeof j;
 	} catch {
 		return undefined;
 	}
+	const problemText = (p: unknown): string => {
+		if (typeof p === 'string') return p;
+		const text = p && typeof p === 'object' ? Object.values(p).find((v) => typeof v === 'string') : undefined;
+		return typeof text === 'string' ? text : JSON.stringify(p);
+	};
 	const list = (x: unknown) =>
-		Array.isArray(x) && x.every((p) => typeof p === 'string') ? (x as string[]).filter((p) => p.trim()) : undefined;
+		x === undefined || x === null ? [] : Array.isArray(x) ? x.map(problemText).filter((p) => p.trim()) : undefined;
 	const problemsOf = (x: unknown): Problems | undefined => {
 		if (typeof x !== 'object' || x === null) return undefined;
 		const major = list((x as { major?: unknown }).major);
@@ -726,13 +740,16 @@ function parseVerdict(text: string, order: Verdict['order']): Omit<Verdict, 'ord
 	};
 	const one = problemsOf(j.result_1);
 	const two = problemsOf(j.result_2);
-	if (!one || !two || (j.better !== '1' && j.better !== '2' && j.better !== 'same')) return undefined;
+	const better = String(j.better).trim().toLowerCase();
+	const margin = String(j.margin).trim().toLowerCase();
+	if (!one || !two || (better !== '1' && better !== '2' && better !== 'same')) return undefined;
 	const problems = order === 'raw-first' ? { raw: one, safe: two } : { raw: two, safe: one };
 	const reason = typeof j.reason === 'string' ? j.reason : '';
 	if (one.major.length !== two.major.length)
 		return { better: one.major.length < two.major.length ? '1' : '2', margin: 'clearly', problems, reason };
-	if (j.better === 'same') return { better: 'same', problems, reason };
-	return { better: j.better, margin: 'slightly', problems, reason };
+	if (better === 'same') return { better: 'same', problems, reason };
+	if (margin !== 'clearly' && margin !== 'slightly') return undefined;
+	return { better, margin, problems, reason };
 }
 
 /** The safe run's major problems, as the judge listed them in either order. */

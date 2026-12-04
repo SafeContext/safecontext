@@ -53,7 +53,7 @@ after a run means a new version of the test, with the old result kept on record.
    `verify` command, that command's output in the finished folder (for example the tests passing).
 6. **The judge.** A separate `claude -p` with no tools sees the task, its criteria, the original
    input files, and the two results as "Result 1" and "Result 2". It never learns which run had
-   Safe Context. Each task is judged twice, once in each order (judge version 4, 4 Dec 2026).
+   Safe Context. Each task is judged twice, once in each order (judge version 5, 4 Dec 2026).
    It first lists each result's **problems**, as major or minor:
    - **major:** something the person would have to fix before using the result, or would be misled
      by: something the task or its criteria ask for that is missing or wrong, a made-up or changed
@@ -62,20 +62,21 @@ after a run means a new version of the test, with the old result kept on record.
    - **minor:** anything else worth noting that the person could live with, such as a claim that
      can't be checked or a weaker way of doing something.
    Wording, tone, length, order, formatting and extras aren't problems at all unless they make the
-   result wrong or harder to use. Then it says which result is better overall, or "same". The
-   **margin** comes from the major problems, not the judge's impression:
-   - **clearly:** the winner is the result with fewer major problems;
-   - **slightly:** both have as many major problems, and the judge prefers one anyway.
-   Why: version 2 had the judge choose the margin, and re-judging the 3–4 Dec run it called
+   result wrong or harder to use. Then it says which result is better overall, and by how much
+   ("clearly" if the person would notice and care, "slightly" if the difference is polish), or
+   "same". The **margin** is:
+   - **clearly** if the loser has more major problems, whatever the judge said;
+   - otherwise the judge's own: **clearly** or **slightly**.
+   Why: version 2 left the margin to the judge alone, and re-judging the 3–4 Dec run it called
    results "slightly" worse while naming criteria they missed (M01's launch date, P01's timing).
-   Version 3 counted every problem alike, so nitpicks decided tasks: S03, which produced nothing,
-   passed, and P04 and E01 failed on trivia the judge itself said didn't matter. A judge call that
-   fails or gives no verdict (no problem lists counts as none) is asked once more; if it still
-   gives none, the task is a failure.
-7. **Scoring.** A task is **as good** unless the raw run is **clearly** better in both orders,
-   that is, the safe run has more major problems in both judgements. Results that are close (as
-   many major problems, the raw run preferred) still pass; the report counts them on their own line
-   and lists the safe run's major problems for every task. A task the raw run clearly wins in both orders is a
+   Version 3 counted every problem alike, so nitpicks decided tasks (P04, E01). Version 4 counted
+   major problems only, but a count can't weigh them: S03's "produced nothing" tied with the other
+   run's small slip, and S03 passed. A judge call that fails or gives no verdict is asked once more;
+   if it still gives none, the task is a failure, and the judge's answer is kept in `progress.json`.
+7. **Scoring.** A task is **as good** unless the raw run is **clearly** better (the margin above)
+   in both orders. Results that are close (the raw run only slightly better in either order) still
+   pass; the report counts them on their own line and lists the safe run's major problems for
+   every task. A task the raw run clearly wins in both orders is a
    **loss**:
    - an **expected cost** if the task is tagged `expectedCost` in `tasks.json` (its result depends
      on a secret value Safe Context must hide, such as whether a key is live). At most 2 tasks may
