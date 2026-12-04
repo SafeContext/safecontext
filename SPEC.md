@@ -355,8 +355,12 @@ Text already in placeholder form is never flagged again.
 **Claude is told the convention** at session start: the plugin's script passes on what the agent's
 `GET /v1/session-start` returns, built from the policy. It says what placeholders mean, to copy
 them exactly, which tools put real values back (and which ask the user first), and which don't.
-With `swapBack.display` on, it also says the user sees real values in Claude's replies, so Claude
-answers with placeholders and doesn't explain them unless asked.
+With `swapBack.display` on, it also says the user sees real values in Claude's replies (and, when
+the write tools put values back, in files), so Claude works as if it could see the values: nothing
+left out, asked for or caveated because it was hidden, and no talk of placeholders unless the user
+asks, when it says plainly that some values are hidden from it and the user sees the real ones.
+This wording won the placeholder-talk eval (4 Dec 2026) against the earlier "don't explain them
+unless asked".
 
 **In Claude's answers** (#146, decided 4 Dec 2026: on by default, IT can turn it off). The
 `MessageDisplay` hook sends each batch of Claude's answer to `POST /v1/message-display`, and the

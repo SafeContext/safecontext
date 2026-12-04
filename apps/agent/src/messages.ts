@@ -44,12 +44,13 @@ function describePattern(pattern: string): string {
 function sessionContext({ tools, display }: SwapBack): string {
 	const local = LOCAL_SWAP_BACK_TOOLS.filter((t) => swapsBackInto(tools, t));
 	const others = tools.filter((p) => !(LOCAL_SWAP_BACK_TOOLS as readonly string[]).includes(p));
+	const writes = local.some((t) => ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(t));
 	const parts = [
 		`${PRODUCT} is on. It hides sensitive values in what you read behind placeholders such as ⟪customer_name_1⟫, or ⟪revenue_figure_1: over $4M⟫ where the text after the colon is a true hint. Each placeholder stands for one real value and stays the same for the whole session, so treat it as that value and copy it exactly, brackets included, whenever you need the value.`
 	];
 	if (local.length > 0) {
 		parts.push(
-			`In ${and(local)} calls, file paths included, ${PRODUCT} puts the real value back just before the tool runs and hides it again in the result: files get the real value, you keep seeing the placeholder.${local.some((t) => ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(t)) ? ' Real values only go into files inside the project folder, not into hidden folders such as .git or .claude.' : ''}`
+			`In ${and(local)} calls, file paths included, ${PRODUCT} puts the real value back just before the tool runs and hides it again in the result: files get the real value, you keep seeing the placeholder.${writes ? ' Real values only go into files inside the project folder, not into hidden folders such as .git or .claude.' : ''}`
 		);
 	}
 	if (others.length > 0) {
@@ -74,8 +75,11 @@ function sessionContext({ tools, display }: SwapBack): string {
 		);
 	}
 	if (display) {
+		// Wording C of the placeholder-talk eval (4 Dec 2026): against #166's "don't explain
+		// placeholders unless they ask", Claude talked about hiding less, left out less, and when
+		// asked said more often that the user sees the real values.
 		parts.push(
-			`In your replies to the user, ${PRODUCT} shows them the real value wherever you write a placeholder, so answer with placeholders as you would with the values and don't explain placeholders to the user unless they ask.`
+			`The user sees the real value wherever you write a placeholder in your replies${writes ? ', and files you write with the file tools get the real values too' : ''}. So work exactly as you would if you could see the values: write the placeholder wherever the value belongs, and don't leave anything out, generalise it or ask the user for it because it was hidden. Don't mention placeholders, hidden values or ${PRODUCT} to the user, and don't add caveats about what they will see. If they ask what is hidden, tell them plainly that some values are hidden from you and that they see the real ones.`
 		);
 	}
 	parts.push('Do not try to guess or work out hidden values.');
