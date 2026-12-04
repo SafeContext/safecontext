@@ -1,10 +1,10 @@
 // The editable (draft) policy and publishing it (issue #23).
 //
-// The draft lives in ordinary rows: `DataType` (+ `TermList`) and the organisation's `failMode`
-// and `swapBackTools`. Every edit on the Policy page changes those rows straight away; agents
-// don't see anything until an admin publishes, which copies the draft into a new, immutable
-// `PolicyVersion` (what `GET /api/policy` serves). "Discard changes" puts the draft back to the
-// latest published version.
+// The draft lives in ordinary rows: `DataType` (+ `TermList`) and the organisation's `failMode`,
+// `swapBackTools` and `swapBackDisplay`. Every edit on the Policy page changes those rows straight
+// away; agents don't see anything until an admin publishes, which copies the draft into a new,
+// immutable `PolicyVersion` (what `GET /api/policy` serves). "Discard changes" puts the draft back
+// to the latest published version.
 //
 // Every function takes the organisation id from `currentOrganization()`, never from the request.
 import {
@@ -52,6 +52,8 @@ export type Draft = {
 	dataTypes: DraftDataType[];
 	failMode: FailMode;
 	swapBackTools: string[];
+	/** Real values in Claude's answers, on the person's screen (#146). */
+	swapBackDisplay: boolean;
 	/** "Always share" (#117). */
 	allowTerms: string[];
 	/** Skills allowed to inject shell output (#42). */
@@ -64,6 +66,7 @@ export async function loadDraft(organizationId: string): Promise<Draft> {
 		select: {
 			failMode: true,
 			swapBackTools: true,
+			swapBackDisplay: true,
 			allowTerms: true,
 			shellSkills: true,
 			dataTypes: {
@@ -85,6 +88,7 @@ export async function loadDraft(organizationId: string): Promise<Draft> {
 	return {
 		failMode: org.failMode,
 		swapBackTools: org.swapBackTools,
+		swapBackDisplay: org.swapBackDisplay,
 		allowTerms: org.allowTerms,
 		shellSkills: org.shellSkills,
 		dataTypes: org.dataTypes.map(({ termList, ...dt }) => ({ ...dt, terms: termList?.terms ?? [] }))
@@ -109,7 +113,7 @@ export function policyFromDraft(draft: Draft, version: number, updatedAt: Date):
 			.filter((dt) => dt.terms.length > 0)
 			.map((dt) => ({ dataTypeId: dt.key, terms: dt.terms })),
 		failMode: draft.failMode,
-		swapBack: { tools: draft.swapBackTools },
+		swapBack: { tools: draft.swapBackTools, display: draft.swapBackDisplay },
 		allow: draft.allowTerms,
 		shellSkills: draft.shellSkills
 	});
@@ -422,6 +426,14 @@ export async function setSwapBackTools(organizationId: string, tools: string[]):
 	});
 }
 
+/** Whether Claude's answers show the person real values on their screen (issue #146). */
+export async function setSwapBackDisplay(organizationId: string, display: boolean): Promise<void> {
+	await prisma.organization.update({
+		where: { id: organizationId },
+		data: { swapBackDisplay: display }
+	});
+}
+
 /**
  * Replaces the always-share list (#117): one entry per name, duplicates (ignoring case) and blank
  * lines dropped, checked with the contract's `AllowTerms`.
@@ -531,6 +543,7 @@ export async function discardDraft(organizationId: string): Promise<void> {
 			data: {
 				failMode: policy.failMode,
 				swapBackTools: policy.swapBack.tools,
+				swapBackDisplay: policy.swapBack.display,
 				allowTerms: policy.allow,
 				shellSkills: policy.shellSkills
 			}

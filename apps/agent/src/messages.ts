@@ -5,7 +5,7 @@
  * "safe version": the user's own prompt with every flagged span already replaced. Placeholders
  * themselves are made in transform/placeholders.ts.
  */
-import { LOCAL_SWAP_BACK_TOOLS, swapsBackInto } from '@safecontext/policy';
+import { LOCAL_SWAP_BACK_TOOLS, swapsBackInto, type SwapBack } from '@safecontext/policy';
 import { stopsPromptsAndToolCalls, type Hit } from './decide.ts';
 
 const PRODUCT = 'Safe Context';
@@ -38,9 +38,10 @@ function describePattern(pattern: string): string {
 
 /**
  * What Claude is told at session start (`GET /v1/session-start`, issue #83): what placeholders
- * mean, and which tools get real values back under this policy's `swapBack.tools`.
+ * mean, which tools get real values back under this policy's `swapBack.tools`, and (#146) whether
+ * the user sees real values in Claude's replies (`swapBack.display`).
  */
-function sessionContext(tools: readonly string[]): string {
+function sessionContext({ tools, display }: SwapBack): string {
 	const local = LOCAL_SWAP_BACK_TOOLS.filter((t) => swapsBackInto(tools, t));
 	const others = tools.filter((p) => !(LOCAL_SWAP_BACK_TOOLS as readonly string[]).includes(p));
 	const parts = [
@@ -70,6 +71,11 @@ function sessionContext(tools: readonly string[]): string {
 		const useFileTools = local.includes('Read') && !swapsBackInto(tools, 'Bash');
 		parts.push(
 			`${and(rest).replace(/^./, (c) => c.toUpperCase())} get the placeholder exactly as you wrote it${useFileTools ? ', so use the file tools rather than the shell for files whose names or contents have placeholders' : ''}.`
+		);
+	}
+	if (display) {
+		parts.push(
+			`In your replies to the user, ${PRODUCT} shows them the real value wherever you write a placeholder, so answer with placeholders as you would with the values and don't explain placeholders to the user unless they ask.`
 		);
 	}
 	parts.push('Do not try to guess or work out hidden values.');

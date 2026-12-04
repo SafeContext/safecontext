@@ -312,3 +312,26 @@ function resolveExisting(path: string): string {
 function escapeRegex(value: string): string {
 	return value.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&');
 }
+
+/**
+ * `text` with each placeholder this session's key holds replaced by its real value, for the
+ * person's screen only (#146: Claude's chat answers, through the MessageDisplay hook). Claude
+ * never sees the result. A hint goes with its placeholder ("⟪revenue_figure_1: over $4M⟫" shows
+ * "$4.2M"). A placeholder the key doesn't hold (too old, or made up) stays as it is. Spellings as
+ * in running text, or lowercase inside a file name (`preferredSpellings`).
+ */
+export function restoreForDisplay(
+	text: string,
+	key: Pick<SessionKey, 'spellingsOf'>,
+	canonical: (value: string) => string | undefined = () => undefined
+): { text: string; ids: string[] } {
+	if (!text.includes(OPEN)) return { text, ids: [] };
+	const ids = new Set<string>();
+	const out = text.replace(PLACEHOLDER, (whole: string, id: string, offset: number) => {
+		const seen = key.spellingsOf(id);
+		if (seen.length === 0) return whole;
+		ids.add(id);
+		return preferredSpellings(seen, inSlug(text, offset, offset + whole.length), canonical)[0]!;
+	});
+	return { text: out, ids: [...ids] };
+}

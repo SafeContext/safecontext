@@ -17,6 +17,7 @@ import {
 	publish,
 	saveDataType,
 	setFailMode,
+	setSwapBackDisplay,
 	setSwapBackTools,
 	setAllowTerms,
 	setShellSkills,
@@ -133,6 +134,14 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const tools = form.getAll('tool').filter((t): t is string => typeof t === 'string');
 		return edit(() => setSwapBackTools(organizationId, tools));
+	},
+
+	swapBackDisplay: async ({ request }) => {
+		const { organizationId } = editor();
+		const form = await request.formData();
+		const value = text(form, 'display');
+		if (value !== 'on' && value !== 'off') return fail(400, { message: 'Choose on or off.' });
+		return edit(() => setSwapBackDisplay(organizationId, value === 'on'));
 	},
 
 	allow: async ({ request }) => {

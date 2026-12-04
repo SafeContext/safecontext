@@ -62,6 +62,17 @@
           }
         ]
       }
+    ],
+    "MessageDisplay": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:4747/v1/message-display",
+            "timeout": 2
+          }
+        ]
+      }
     ]
   }
 }

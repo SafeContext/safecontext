@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { messages, SAFE_VERSION_MAX_CHARS } from './messages.ts';
 import {
 	CANARY,
+	displayInput,
 	fakeTier,
 	loadFixtures,
 	policyWith,
@@ -485,6 +486,53 @@ describe('swap-back tools from the policy (issue #83)', () => {
 	});
 });
 
+describe('POST /v1/message-display (#146)', () => {
+	const display = AGENT_API.messageDisplay;
+	const contextTier = termTier({ Northwind: 'customer-names' });
+	const readCrm = (post: ReturnType<typeof testApp>['post']) =>
+		post(postTool.path, toolOutput('Bash', { stdout: 'Northwind renews in March', stderr: '' }));
+
+	it('shows the person the real value in Claude’s answer', async () => {
+		const { post, logger, reports } = testApp({ tiers: [createTier0(), contextTier] });
+		await readCrm(post);
+		const before = reports.length;
+		const res = await post(display.path, displayInput('Renewing soon: ⟪customer_name_1⟫ and ⟪customer_name_9⟫\n'));
+		expect(display.response.parse(res.json)).toEqual({
+			hookSpecificOutput: {
+				hookEventName: 'MessageDisplay',
+				displayContent: 'Renewing soon: Northwind and ⟪customer_name_9⟫\n'
+			}
+		});
+		expect(reports.length).toBe(before); // nothing for the dashboard
+		expect(logger.records.at(-1)).toMatchObject({ msg: 'display', shown: 1 });
+		expect(JSON.stringify(logger.records)).not.toContain('Northwind');
+	});
+
+	it('changes nothing when there is nothing to show', async () => {
+		const { post } = testApp({ tiers: [createTier0(), contextTier] });
+		await readCrm(post);
+		expect((await post(display.path, displayInput('No placeholders here.\n'))).json).toEqual({});
+		expect((await post(display.path, displayInput('⟪customer_name_1⟫', 'OTHER_SESSION'))).json).toEqual({});
+	});
+
+	it('shows placeholders when IT turned it off', async () => {
+		const { post } = testApp({
+			policy: policyWith({ swapBack: { display: false } }),
+			tiers: [createTier0(), contextTier]
+		});
+		await readCrm(post);
+		expect((await post(display.path, displayInput('⟪customer_name_1⟫'))).json).toEqual({});
+	});
+
+	it('shows the text as it is when the request is invalid', async () => {
+		const { post, logger } = testApp();
+		const res = await post(display.path, { ...displayInput('x'), delta: 3 });
+		expect(res).toEqual({ status: 200, json: {} });
+		expect((await post(display.path, 'not json')).json).toEqual({});
+		expect(logger.records.some((r) => r.msg === 'invalid_input')).toBe(true);
+	});
+});
+
 describe('GET /v1/session-start (issue #83)', () => {
 	it('tells Claude how placeholders work and which tools get real values, from the policy', async () => {
 		const { app } = testApp({ policy: policyWith({ swapBack: { tools: ['Read', 'Write', 'mcp__slack__*'] } }) });
@@ -514,5 +562,17 @@ describe('GET /v1/session-start (issue #83)', () => {
 			'In Read, Write, Edit, MultiEdit, NotebookEdit, Glob and Grep calls'
 		);
 		expect(out.hookSpecificOutput.additionalContext).not.toContain("Your company's policy also");
+	});
+
+	it('tells Claude the user sees real values in its replies, unless IT turned that off (#146)', async () => {
+		const read = async (display: boolean) => {
+			const { app } = testApp({ policy: policyWith({ swapBack: { display } }) });
+			const out = AGENT_API.sessionStart.response.parse(await (await app.request(AGENT_API.sessionStart.path)).json());
+			return out.hookSpecificOutput.additionalContext;
+		};
+		const line = 'shows them the real value wherever you write a placeholder';
+		expect(await read(true)).toContain(line);
+		expect(await read(true)).toContain("don't explain placeholders to the user unless they ask");
+		expect(await read(false)).not.toContain(line);
 	});
 });

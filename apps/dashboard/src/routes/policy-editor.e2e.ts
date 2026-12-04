@@ -118,3 +118,16 @@ test('lists a skill that may run commands, then removes it (#42)', async ({ page
 	await expect(page.getByTestId('notice')).toContainText(`Removed ${name}`);
 	await expect(page.getByTestId('shell-skills').getByText(name)).toHaveCount(0);
 });
+
+test('real values in Claude’s answers can be turned off and on again (#146)', async ({ page }) => {
+	await page.goto('/policy');
+	const show = page.getByRole('checkbox', { name: /Show the person the real values/ });
+	await expect(show).toBeChecked();
+	const saved = () => page.waitForResponse((r) => r.url().includes('?/swapBackDisplay'));
+	await Promise.all([saved(), show.uncheck()]);
+	await page.reload();
+	await expect(show).not.toBeChecked();
+	await Promise.all([saved(), show.check()]);
+	await page.reload();
+	await expect(show).toBeChecked();
+});

@@ -43,5 +43,8 @@ describe('swap-back tools', () => {
 			data: { organizationId: org.id, version: 2, failMode: 'block', snapshot: v2 }
 		});
 		expect((await latestPolicy(org.id))?.swapBack.tools).toEqual(['Read', 'mcp__slack__*']);
+		// Published before #146: real values show in Claude's answers, the default.
+		expect((await latestPolicy(org.id))?.swapBack.display).toBe(true);
+		expect(org.swapBackDisplay).toBe(true);
 	});
 });

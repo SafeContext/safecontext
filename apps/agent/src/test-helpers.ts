@@ -90,6 +90,18 @@ export const promptInput = (prompt: string) => ({
 	prompt
 });
 
+export const displayInput = (delta: string, session_id = 'SESSION_ID') => ({
+	session_id,
+	cwd: '/work/project',
+	transcript_path: '/tmp/t.jsonl',
+	hook_event_name: 'MessageDisplay',
+	turn_id: 'turn-1',
+	message_id: 'msg-1',
+	index: 0,
+	final: false,
+	delta
+});
+
 export const toolInput = (tool_name: string, tool_input: Record<string, unknown>) => ({
 	session_id: 'SESSION_ID',
 	cwd: '/work/project',

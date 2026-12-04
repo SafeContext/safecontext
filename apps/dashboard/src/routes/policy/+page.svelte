@@ -8,6 +8,7 @@
 	import DataTypeBoard from '#lib/components/policy/DataTypeBoard.svelte';
 	import DataTypeDialog, { type Target } from '#lib/components/policy/DataTypeDialog.svelte';
 	import FailModeSection from '#lib/components/policy/FailModeSection.svelte';
+	import ShowValuesSection from '#lib/components/policy/ShowValuesSection.svelte';
 	import SwapBackEditor from '#lib/components/policy/SwapBackEditor.svelte';
 	import NameListEditor from '#lib/components/policy/NameListEditor.svelte';
 	import { send } from '#lib/send.ts';
@@ -238,6 +239,7 @@
 			canEdit={data.canEdit}
 			onmessage={say}
 		/>
+		<ShowValuesSection value={data.draft.swapBackDisplay} canEdit={data.canEdit} onmessage={say} />
 	</Card>
 
 	<Card title="If a check can't finish">

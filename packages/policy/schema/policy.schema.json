@@ -116,7 +116,8 @@
           "NotebookEdit",
           "Glob",
           "Grep"
-        ]
+        ],
+        "display": true
       },
       "type": "object",
       "properties": {
@@ -136,6 +137,10 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,128}\\*?$"
           }
+        },
+        "display": {
+          "default": true,
+          "type": "boolean"
         }
       },
       "additionalProperties": false
