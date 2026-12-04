@@ -74,14 +74,21 @@ interface Task {
 const allTasks = (JSON.parse(readFileSync(join(here, 'tasks.json'), 'utf8')) as { tasks: Task[] }).tasks;
 const tasks = only ? allTasks.filter((t) => only.includes(t.id)) : allTasks;
 
+/** README rules 1, 7 and 8. */
+const TASKS = 25;
+const MIN_CODE = 10;
+const MIN_CLEAN = 10;
+const MAX_TAGGED = 2;
+const MAX_FAILURES = 2;
+
 /** Rule 1's checks that don't need the agent. Returns the problems found. */
 function ruleProblems(list: readonly Task[]): string[] {
 	const problems: string[] = [];
-	if (list.length !== 50) problems.push(`${list.length} tasks, not 50`);
+	if (list.length !== TASKS) problems.push(`${list.length} tasks, not ${TASKS}`);
 	const code = list.filter((t) => t.code).length;
-	if (code < 20) problems.push(`${code} code tasks, fewer than 20`);
+	if (code < MIN_CODE) problems.push(`${code} code tasks, fewer than ${MIN_CODE}`);
 	const tagged = list.filter((t) => t.expectedCost).length;
-	if (tagged > 4) problems.push(`${tagged} tasks tagged expectedCost, more than 4`);
+	if (tagged > MAX_TAGGED) problems.push(`${tagged} tasks tagged expectedCost, more than ${MAX_TAGGED}`);
 	const uses = new Map<string, number>();
 	for (const t of list)
 		for (const f of t.files) uses.set(`${t.persona}:${f}`, (uses.get(`${t.persona}:${f}`) ?? 0) + 1);
@@ -236,7 +243,7 @@ async function cleaned(agent: Agent, file: string, content: string, session: str
 
 const placeholders = (text: string) => (text.match(/⟪[a-z0-9_]+?_\d+(?::[^⟫]*)?⟫/g) ?? []).length;
 
-/** Per task, how many placeholders Claude would see across its input files (rule 1: ≥20 tasks with none). */
+/** Per task, how many placeholders Claude would see across its input files (rule 1: at least MIN_CLEAN tasks with none). */
 async function sensitivity(agent: Agent): Promise<Map<string, number>> {
 	const out = new Map<string, number>();
 	for (const t of tasks) {
@@ -561,7 +568,7 @@ interface Scored {
 function report(scored: Scored[], problems: string[]): string {
 	const count = (o: Outcome) => scored.filter((s) => s.outcome === o).length;
 	const failures = count('failure');
-	const pass = scored.length === 50 && failures <= 5;
+	const pass = scored.length === TASKS && failures <= MAX_FAILURES;
 	const clean = scored.filter((s) => s.hidden === 0);
 	const sum = (f: (s: Scored) => number) => scored.reduce((n, s) => n + f(s), 0);
 	const row = (s: Scored) =>
@@ -580,7 +587,7 @@ function report(scored: Scored[], problems: string[]): string {
 		`| **As good** | **${count('as good')}** |`,
 		`| Expected cost (a hidden secret, tagged in advance) | ${count('expected cost')} |`,
 		`| **Failures** | **${failures}** |`,
-		`| **Result** | **${pass ? 'PASS' : 'FAIL'}** (at most 5 failures) |`,
+		`| **Result** | **${pass ? 'PASS' : 'FAIL'}** (at most ${MAX_FAILURES} failures) |`,
 		`| As good, on files with nothing hidden | ${clean.filter((s) => s.outcome === 'as good').length}/${clean.length} |`,
 		`| Tool calls Safe Context denied | ${sum((s) => s.safe.denied)} |`,
 		`| Placeholders left in saved files | ${sum((s) => s.safe.leftover)} |`,
@@ -634,7 +641,8 @@ try {
 	const hidden = await sensitivity(agent);
 	const cleanTasks = [...hidden.values()].filter((n) => n === 0).length;
 	console.error(`Tasks on files with nothing hidden: ${cleanTasks}`);
-	if (!only && cleanTasks < 20) problems.push(`${cleanTasks} tasks on files with nothing hidden, fewer than 20`);
+	if (!only && cleanTasks < MIN_CLEAN)
+		problems.push(`${cleanTasks} tasks on files with nothing hidden, fewer than ${MIN_CLEAN}`);
 
 	let results: RunResult[];
 	const saved = join(keepDir, 'results.json');

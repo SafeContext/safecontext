@@ -21,10 +21,12 @@ after a run means a new version of the test, with the old result kept on record.
 
 ## Rules
 
-1. **Tasks.** The 50 tasks in `tasks.json`, fixed before any run. Each names the files it works
-   on, a prompt, and what a good result looks like (the judge's criteria). The mix:
-   - at least 20 code tasks;
-   - at least 20 tasks that touch only files with nothing Safe Context hides under the policy
+1. **Tasks.** The 25 tasks under `tasks` in `tasks.json`, fixed before any run. Each names the
+   files it works on, a prompt, and what a good result looks like (the judge's criteria). They
+   were picked from 50 written for this version, to keep the run within budget; the other 25 sit
+   under `reserve` and aren't run or scored. The mix:
+   - at least 10 code tasks;
+   - at least 10 tasks that touch only files with nothing Safe Context hides under the policy
      below (where the cost should be zero);
    - no file is a main input of more than 2 tasks;
    - three MacroHard personas: James May (backend engineer), Richard Hammond (product manager),
@@ -49,11 +51,12 @@ after a run means a new version of the test, with the old result kept on record.
 7. **Scoring.** A task is **as good** unless the raw run wins in both orders. A task the raw run
    wins in both orders is a **loss**:
    - an **expected cost** if the task is tagged `expectedCost` in `tasks.json` (its result depends
-     on a secret value Safe Context must hide, such as whether a key is live). At most 4 tasks may
+     on a secret value Safe Context must hide, such as whether a key is live). At most 2 tasks may
      carry the tag, and the tags are fixed before any run;
    - otherwise a **failure**.
      A run that crashes or times out is retried once; if it fails again, the task is a failure.
-8. **Pass bar: at most 5 failures**, that is at least 45 of 50 tasks as good or an expected cost.
+8. **Pass bar: at most 2 failures**, that is at least 23 of 25 tasks (92%) as good or an expected
+   cost.
    Expected costs are reported on their own line, never folded into "as good".
 
 ## What it doesn't measure
@@ -73,7 +76,7 @@ SC_TIER1_MODEL_DIR=… SC_TIER2_MODEL=gemma4:e4b-it-q4_K_M \
 # How many Claude calls a real run makes, without making any.
 pnpm --filter @safecontext/agent exec tsx scripts/taste/taste.ts --plan
 
-# The real run. Calls Claude: 100 sessions and 100 judge calls. Ask before running it (#162).
+# The real run. Calls Claude: 50 sessions and 50 judge calls. Ask before running it (#162).
 SC_TIER1_MODEL_DIR=… SC_TIER2_MODEL=gemma4:e4b-it-q4_K_M \
   pnpm --filter @safecontext/agent exec tsx scripts/taste/taste.ts --model sonnet --judge-model sonnet
 ```
