@@ -1,0 +1,93 @@
+# Taste test v2: agentic (#161)
+
+**The question:** when someone does a normal week's work in Claude Code with Safe Context on,
+is what Claude produces as good as without it?
+
+This replaces the single-turn taste test (hypothesis #14), whose results stay on record:
+16/50 (20 Nov, Sonnet), 9/50 (3 Dec, Sonnet) and 19/50 (3 Dec, Haiku, after #156), against a bar
+of 45. That test gave Claude a file's text and asked for an answer in one go, with no tools. Going
+through its 50 tasks showed three problems with the method, not just with the product:
+
+- **No tools.** Claude had to reason with hidden values (add up hidden numbers, compare hidden
+  dates). In Claude Code it writes a script and runs it on the real file, and files it saves get
+  the real values back (swap-back, #83).
+- **A skewed sample.** 17 of 50 tasks used the five most-redacted files. Only 2 used files with
+  nothing sensitive, and only 5 were ordinary code.
+- **Hiding a secret counted as a failure.** Not spotting that a key is live, when Safe Context
+  must hide that key, is the product working.
+
+The rules below were written and committed **before any run** of this version. Changing them
+after a run means a new version of the test, with the old result kept on record.
+
+## Rules
+
+1. **Tasks.** The 25 tasks under `tasks` in `tasks.json`, fixed before any run. Each names the
+   files it works on, a prompt, and what a good result looks like (the judge's criteria). They
+   stand for a normal week's work across a company, not just engineering:
+   - 5 tasks for each of five MacroHard people: James May (backend engineer), Richard Hammond
+     (product manager), Jeremy Clarkson (enterprise sales), Natya Sadella (marketing) and
+     Gill Bates (VP Product, for leadership work);
+   - mostly writing, analysis and planning. A few tasks write or run code (4 of 25), as
+     happens in a normal week;
+   - for each person, at least 2 tasks that touch only files with nothing Safe Context hides
+     under the policy below (where the cost should be zero);
+   - no file is a main input of more than 2 tasks.
+
+   Tasks written for this version but not run (to keep the run within budget) sit under
+   `reserve`. They aren't run or scored.
+
+2. **Folder.** Each run gets a fresh copy of the persona's folder from MacroHard's `main` (which needs the MacroHard pull request that adds Natya Sadella
+   and Gill Bates), its
+   `.templates` files (the made-up `.env` and so on, as `setup.sh` would copy them), and the
+   ordinary files in `workspace/` here (more code and docs, nothing sensitive).
+3. **Two runs per task**, same model, same prompt, same folder:
+   - **raw:** Claude Code with no Safe Context;
+   - **safe:** Claude Code with the Safe Context plugin and the agent from this checkout,
+     tiers 0, 1 and 2, and the dashboard seed's demo policy (the default data types, the demo
+     word lists and the always-share list).
+4. **Real sessions.** `claude -p`, multi-turn, up to 30 turns, with Read, Write, Edit, Glob, Grep
+   and Bash limited to `node`, `python3`, `ls`, `cat`, `head`, `grep`, `wc` and `mkdir`. No MCP
+   servers, no user or project settings.
+5. **What's judged:** what each run produced: the files it created or changed (as saved on disk,
+   so real values where swap-back put them back), its final message, and, for tasks with a
+   `verify` command, that command's output in the finished folder (for example the tests passing).
+6. **The judge.** A separate `claude -p` with no tools sees the task, its criteria, the original
+   input files, and the two results as "Result 1" and "Result 2". It never learns which run had
+   Safe Context. Each task is judged twice, once in each order. A judge call that fails or gives
+   no verdict is asked once more; if it still gives none, the task is a failure.
+7. **Scoring.** A task is **as good** unless the raw run wins in both orders. A task the raw run
+   wins in both orders is a **loss**:
+   - an **expected cost** if the task is tagged `expectedCost` in `tasks.json` (its result depends
+     on a secret value Safe Context must hide, such as whether a key is live). At most 2 tasks may
+     carry the tag, and the tags are fixed before any run;
+   - otherwise a **failure**.
+     A run that crashes or times out is retried once; if it fails again, the task is a failure.
+8. **Pass bar: at most 2 failures**, that is at least 23 of 25 tasks (92%) as good or an expected
+   cost.
+   Expected costs are reported on their own line, never folded into "as good".
+
+## What it doesn't measure
+
+- **Leaks.** The leak eval (`scripts/leak-eval.ts`) measures what gets through. This test only
+  asks whether the work is still good.
+- **Speed and cost.** Reported, not scored.
+
+## Running it
+
+```bash
+# No Claude calls: builds the folders, starts the agent, sends every task's input files through
+# the plugin's hooks, and runs the scoring and report on stand-in results.
+SC_TIER1_MODEL_DIR=… SC_TIER2_MODEL=gemma4:e4b-it-q4_K_M \
+  pnpm --filter @safecontext/agent exec tsx scripts/taste/taste.ts --dry-run
+
+# How many Claude calls a real run makes, without making any.
+pnpm --filter @safecontext/agent exec tsx scripts/taste/taste.ts --plan
+
+# The real run. Calls Claude: 50 sessions and 50 judge calls. Ask before running it (#162).
+SC_TIER1_MODEL_DIR=… SC_TIER2_MODEL=gemma4:e4b-it-q4_K_M \
+  pnpm --filter @safecontext/agent exec tsx scripts/taste/taste.ts --model sonnet --judge-model sonnet
+```
+
+Options: `--tasks D01,P03` (a subset), `--concurrency 3`, `--macrohard ~/github/MacroHard`,
+`--out ../../ml/results/taste-v2.md`, `--keep <dir>` (where runs are kept; default a temp folder),
+`--rejudge <dir>` (judge and score a kept run again, without new sessions).

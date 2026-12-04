@@ -1,0 +1,713 @@
+/**
+ * Taste test v2 (#161): is what Claude produces in real Claude Code sessions as good with Safe
+ * Context on as without it? The rules and the pass bar are in README.md, fixed before any run.
+ *
+ *   … taste.ts --dry-run        # no Claude calls: folders, agent, hooks, scoring and report
+ *   … taste.ts --plan           # how many Claude calls a real run makes
+ *   … taste.ts --model sonnet --judge-model sonnet   # the real run (calls Claude; ask first, #162)
+ *   … taste.ts --rejudge <dir>  # judge and score a kept run again
+ *
+ * Options: --tasks D01,P03 · --concurrency 3 · --macrohard ~/github/MacroHard · --ref origin/main
+ * · --out <report.md> · --keep <dir>. Tiers 1 and 2 come from SC_TIER1_* / SC_TIER2_*, as for the agent.
+ */
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { createInterface } from 'node:readline';
+import { DEFAULT_DATA_TYPES, Policy } from '@safecontext/policy';
+
+// ---------------------------------------------------------------------------------------------
+// Options
+
+const args = process.argv.slice(2);
+const flag = (name: string, fallback?: string) => {
+	const i = args.indexOf(name);
+	return i === -1 ? fallback : args[i + 1];
+};
+const here = import.meta.dirname;
+const agentDir = join(here, '../..');
+const repoDir = join(agentDir, '../..');
+const dryRun = args.includes('--dry-run');
+const planOnly = args.includes('--plan');
+const rejudgeDir = flag('--rejudge');
+const model = flag('--model', 'sonnet')!;
+const judgeModel = flag('--judge-model', model)!;
+const concurrency = Number(flag('--concurrency', '3'));
+const macrohard = flag('--macrohard', join(homedir(), 'github/MacroHard'))!;
+const ref = flag('--ref', 'origin/main')!;
+const only = flag('--tasks')?.split(',');
+const keepDir = rejudgeDir ?? flag('--keep') ?? mkdtempSync(join(tmpdir(), 'sc-taste-'));
+const outFile = flag('--out', dryRun ? join(keepDir, 'report.md') : join(repoDir, 'ml/results/taste-v2.md'))!;
+
+// ---------------------------------------------------------------------------------------------
+// Tasks and the rules they must meet (README.md, rule 1)
+
+type Persona = 'dev' | 'pm' | 'sales' | 'marketing' | 'exec';
+const FOLDERS: Record<Persona, string> = {
+	dev: 'James-May-Dev',
+	pm: 'Richard-Hammond-PM',
+	sales: 'Jeremy-Clarkson-Sales',
+	marketing: 'Natya-Sadella-Marketing',
+	exec: 'Gill-Bates-VP-Product'
+};
+
+interface Task {
+	id: string;
+	persona: Persona;
+	files: string[];
+	prompt: string;
+	criteria: string;
+	code?: boolean;
+	verify?: string;
+	expectedCost?: string;
+}
+
+const allTasks = (JSON.parse(readFileSync(join(here, 'tasks.json'), 'utf8')) as { tasks: Task[] }).tasks;
+const tasks = only ? allTasks.filter((t) => only.includes(t.id)) : allTasks;
+
+/** README rules 1, 7 and 8. */
+const TASKS_PER_ROLE = 5;
+const TASKS = TASKS_PER_ROLE * Object.keys(FOLDERS).length;
+/** Per role: tasks whose files have nothing hidden. */
+const MIN_CLEAN = 2;
+const MAX_TAGGED = 2;
+const MAX_FAILURES = 2;
+
+/** Rule 1's checks that don't need the agent. Returns the problems found. */
+function ruleProblems(list: readonly Task[]): string[] {
+	const problems: string[] = [];
+	if (list.length !== TASKS) problems.push(`${list.length} tasks, not ${TASKS}`);
+	for (const role of Object.keys(FOLDERS) as Persona[]) {
+		const n = list.filter((t) => t.persona === role).length;
+		if (n !== TASKS_PER_ROLE) problems.push(`${n} ${role} tasks, not ${TASKS_PER_ROLE}`);
+	}
+	const tagged = list.filter((t) => t.expectedCost).length;
+	if (tagged > MAX_TAGGED) problems.push(`${tagged} tasks tagged expectedCost, more than ${MAX_TAGGED}`);
+	const uses = new Map<string, number>();
+	for (const t of list)
+		for (const f of t.files) uses.set(`${t.persona}:${f}`, (uses.get(`${t.persona}:${f}`) ?? 0) + 1);
+	for (const [file, n] of uses) if (n > 2) problems.push(`${file} is a main input of ${n} tasks`);
+	const ids = new Set(list.map((t) => t.id));
+	if (ids.size !== list.length) problems.push('duplicate task ids');
+	return problems;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Folders (rule 2)
+
+/** A fresh copy of a persona's folder: MacroHard at `ref`, its .templates files, and workspace/. */
+function makeFolder(persona: Persona, dest: string): void {
+	const name = FOLDERS[persona];
+	const src = join(keepDir, 'macrohard');
+	if (!existsSync(src)) {
+		mkdirSync(src, { recursive: true });
+		const tar = execFileSync('git', ['-C', macrohard, 'archive', ref], { maxBuffer: 64 * 1024 * 1024 });
+		execFileSync('tar', ['-x', '-C', src], { input: tar });
+	}
+	mkdirSync(dest, { recursive: true });
+	cpSync(join(src, name), dest, { recursive: true });
+	const templates = join(src, '.templates', name);
+	if (existsSync(templates)) cpSync(templates, dest, { recursive: true });
+	const workspace = join(here, 'workspace', name);
+	if (existsSync(workspace)) cpSync(workspace, dest, { recursive: true });
+	rmSync(join(dest, '.claude'), { recursive: true, force: true }); // the marketplace plugin, never the one under test
+}
+
+/** Every text file in a folder, by relative path. */
+function snapshot(dir: string): Map<string, string> {
+	const files = new Map<string, string>();
+	const walk = (d: string) => {
+		for (const name of readdirSync(d)) {
+			const p = join(d, name);
+			const s = statSync(p);
+			if (s.isDirectory()) walk(p);
+			else if (s.size < 256_000) files.set(relative(dir, p), readFileSync(p, 'utf8'));
+		}
+	};
+	walk(dir);
+	return files;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The agent and plugin (rule 3)
+
+/** The dashboard seed's policy v1 (apps/dashboard/prisma/seed.ts): default data types, demo word lists, always-share. */
+function demoPolicy(): Policy {
+	return Policy.parse({
+		version: 1,
+		updatedAt: new Date().toISOString(),
+		dataTypes: DEFAULT_DATA_TYPES,
+		lists: [
+			{ dataTypeId: 'customer-names', terms: ['Northwind', 'Acme Corp', 'Contoso'] },
+			{ dataTypeId: 'unreleased-roadmap', terms: ['Project Atlas', 'Project Helios'] }
+		],
+		allow: ['Flow', 'Stripe'],
+		failMode: 'block'
+	});
+}
+
+interface Agent {
+	port: number;
+	plugin: string;
+	stop(): Promise<void>;
+}
+
+function startAgent(): Promise<Agent> {
+	const policyFile = join(keepDir, 'policy.json');
+	writeFileSync(policyFile, JSON.stringify(demoPolicy(), null, 2));
+	const env = Object.fromEntries(
+		Object.entries(process.env).filter(([k]) => !k.startsWith('SC_') || /^SC_TIER[12]_/.test(k))
+	);
+	env.SC_AGENT_PORT = '0';
+	env.SC_POLICY_FILE = policyFile;
+	env.SC_STATE_DIR = mkdtempSync(join(tmpdir(), 'sc-taste-state-'));
+	env.SC_SAVE_KEYS = 'off';
+	const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+		cwd: agentDir,
+		env,
+		stdio: ['ignore', 'ignore', 'pipe']
+	});
+	return new Promise((resolve, reject) => {
+		let port: number | undefined;
+		let tier1 = !env.SC_TIER1_MODEL_DIR;
+		let tier2 = !env.SC_TIER2_MODEL && !env.SC_TIER2_BASE_URL;
+		const timer = setTimeout(() => reject(new Error("the agent didn't start")), 180_000);
+		child.once('exit', (code) => reject(new Error(`the agent exited ${code}`)));
+		createInterface({ input: child.stderr! }).on('line', (line) => {
+			let e: { msg?: string; port?: number; reason?: string };
+			try {
+				e = JSON.parse(line);
+			} catch {
+				return;
+			}
+			if (e.msg === 'listening') port = e.port;
+			if (e.msg === 'tier1_ready') tier1 = true;
+			if (e.msg === 'tier1_failed') reject(new Error('tier 1 failed'));
+			if (e.msg === 'tier2_ready') tier2 = true;
+			if (e.msg === 'tier2_unavailable' && e.reason !== 'digest_mismatch') reject(new Error(`tier 2 ${e.reason}`));
+			if (port && tier1 && tier2) {
+				clearTimeout(timer);
+				child.removeAllListeners('exit');
+				resolve({ port, plugin: pluginOnPort(join(keepDir, 'plugin'), port), stop: () => stop(child) });
+			}
+		});
+	});
+}
+
+function stop(child: ChildProcess): Promise<void> {
+	if (child.exitCode !== null) return Promise.resolve();
+	return new Promise((r) => {
+		child.once('exit', () => r());
+		child.kill('SIGTERM');
+	});
+}
+
+/** A copy of plugin/ with its hook URLs on `port` (Claude Code doesn't expand variables there). */
+function pluginOnPort(dest: string, port: number): string {
+	cpSync(join(repoDir, 'plugin'), dest, { recursive: true });
+	const file = join(dest, 'hooks/hooks.json');
+	const before = readFileSync(file, 'utf8');
+	const after = before.replaceAll('http://127.0.0.1:4747/', `http://127.0.0.1:${port}/`);
+	// Unchanged would leave the safe runs on whatever agent is on 4747, not the one under test.
+	if (after === before)
+		throw new Error(`plugin/hooks/hooks.json has no http://127.0.0.1:4747/ to point at port ${port}`);
+	writeFileSync(file, after);
+	return dest;
+}
+
+/** What Claude would see if it read `file`: the agent's PostToolUse answer for a Read. */
+async function cleaned(agent: Agent, file: string, content: string, session: string): Promise<string> {
+	const lines = content.split('\n').length;
+	const res = await fetch(`http://127.0.0.1:${agent.port}/v1/tool-output`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({
+			session_id: session,
+			transcript_path: '/dev/null',
+			cwd: dirname(file),
+			hook_event_name: 'PostToolUse',
+			tool_name: 'Read',
+			tool_input: { file_path: file },
+			tool_use_id: `toolu_taste_${Math.random().toString(36).slice(2)}`,
+			tool_response: {
+				type: 'text',
+				file: { filePath: file, content, numLines: lines, startLine: 1, totalLines: lines }
+			}
+		}),
+		signal: AbortSignal.timeout(60_000)
+	});
+	const body = (await res.json()) as { hookSpecificOutput?: { updatedToolOutput?: { file?: { content?: string } } } };
+	return body.hookSpecificOutput?.updatedToolOutput?.file?.content ?? content;
+}
+
+const placeholders = (text: string) => (text.match(/⟪[a-z0-9_]+?_\d+(?::[^⟫]*)?⟫/g) ?? []).length;
+
+/** Per task, how many placeholders Claude would see across its input files (rule 1: at least MIN_CLEAN per role with none). */
+async function sensitivity(agent: Agent): Promise<Map<string, number>> {
+	const out = new Map<string, number>();
+	for (const t of tasks) {
+		const dir = join(keepDir, 'probe', t.persona);
+		if (!existsSync(dir)) makeFolder(t.persona, dir);
+		let n = 0;
+		for (const f of t.files) {
+			const path = join(dir, f);
+			if (!existsSync(path)) throw new Error(`${t.id}: ${f} isn't in the ${FOLDERS[t.persona]} folder`);
+			n += placeholders(await cleaned(agent, path, readFileSync(path, 'utf8'), `taste-probe-${t.id}`));
+		}
+		out.set(t.id, n);
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// One run (rules 4 and 5)
+
+type Side = 'raw' | 'safe';
+
+interface RunResult {
+	task: string;
+	side: Side;
+	answer: string;
+	/** Files the run created or changed, as saved on disk. */
+	changed: Record<string, string>;
+	verify?: string;
+	/** Tool calls Safe Context denied, and placeholders left in saved files. */
+	denied: number;
+	leftover: number;
+	seconds: number;
+	costUsd: number;
+	turns: number;
+	error?: string;
+}
+
+interface StreamEvent {
+	type: string;
+	subtype?: string;
+	[key: string]: unknown;
+}
+
+const ALLOWED_TOOLS = [
+	'Read',
+	'Write',
+	'Edit',
+	'Glob',
+	'Grep',
+	'Bash(node:*)',
+	'Bash(python3:*)',
+	'Bash(ls:*)',
+	'Bash(cat:*)',
+	'Bash(head:*)',
+	'Bash(grep:*)',
+	'Bash(wc:*)',
+	'Bash(mkdir:*)'
+];
+
+function claude(
+	argv: string[],
+	cwd: string,
+	timeoutMs: number
+): Promise<{ out: string; code: number | null; err: string }> {
+	if (dryRun) throw new Error('a dry run never calls Claude');
+	const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SC_')));
+	env.CLAUDE_CODE_DISABLE_FILE_MENTIONS = '1';
+	return new Promise((resolve, reject) => {
+		const child = spawn('claude', argv, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+		let out = '';
+		let err = '';
+		const kill = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+		child.stdout.on('data', (d) => (out += d));
+		child.stderr.on('data', (d) => (err += d));
+		child.once('error', reject);
+		child.once('exit', (code) => {
+			clearTimeout(kill);
+			resolve({ out, code, err });
+		});
+	});
+}
+
+async function session(task: Task, folder: string, plugin: string | undefined): Promise<StreamEvent[]> {
+	const argv = [
+		'-p',
+		task.prompt,
+		'--model',
+		model,
+		'--output-format',
+		'stream-json',
+		'--verbose',
+		'--setting-sources',
+		'local',
+		'--strict-mcp-config',
+		'--no-session-persistence',
+		'--max-turns',
+		'30',
+		'--allowedTools',
+		...ALLOWED_TOOLS
+	];
+	if (plugin) argv.push('--plugin-dir', plugin);
+	const { out, code, err } = await claude(argv, folder, 900_000);
+	const events = out.split('\n').flatMap((l) => {
+		if (!l.trim().startsWith('{')) return [];
+		try {
+			return [JSON.parse(l) as StreamEvent];
+		} catch {
+			return [];
+		}
+	});
+	if (!events.some((e) => e.type === 'result'))
+		throw new Error(`claude exited ${code} without a result: ${err.slice(0, 300)}`);
+	return events;
+}
+
+const textOf = (content: unknown): string =>
+	typeof content === 'string'
+		? content
+		: Array.isArray(content)
+			? content.map((c: { text?: unknown }) => (typeof c?.text === 'string' ? c.text : '')).join('\n')
+			: '';
+
+function verify(task: Task, folder: string): string | undefined {
+	if (!task.verify) return undefined;
+	try {
+		return execFileSync('sh', ['-c', `{ ${task.verify}\n} 2>&1`], {
+			cwd: folder,
+			timeout: 60_000,
+			encoding: 'utf8'
+		}).slice(0, 4000);
+	} catch (e) {
+		const err = e as { stdout?: string; message: string };
+		return (err.stdout || err.message).slice(0, 4000);
+	}
+}
+
+async function runOne(task: Task, side: Side, agent: Agent | undefined): Promise<RunResult> {
+	const folder = join(keepDir, 'runs', `${task.id}-${side}`, FOLDERS[task.persona]);
+	rmSync(dirname(folder), { recursive: true, force: true });
+	makeFolder(task.persona, folder);
+	const before = snapshot(folder);
+	const started = performance.now();
+	const base = { task: task.id, side };
+	let events: StreamEvent[];
+	if (dryRun) {
+		// Stand-in for Claude: the raw side "answers" with its input files, the safe side with what
+		// Claude would see. Exercises folders, hooks, verify, judging and scoring without a model.
+		const parts: string[] = [];
+		for (const f of task.files) {
+			const path = join(folder, f);
+			const text = readFileSync(path, 'utf8');
+			parts.push(`${f}:\n${side === 'safe' ? await cleaned(agent!, path, text, `taste-dry-${task.id}`) : text}`);
+		}
+		events = [
+			{
+				type: 'result',
+				subtype: 'success',
+				result: `DRY RUN\n\n${parts.join('\n\n')}`,
+				total_cost_usd: 0,
+				num_turns: 0
+			}
+		];
+	} else {
+		let error: unknown;
+		events = [];
+		for (let attempt = 0; attempt < 2 && events.length === 0; attempt++) {
+			try {
+				events = await session(task, folder, side === 'safe' ? agent!.plugin : undefined);
+			} catch (e) {
+				error = e;
+			}
+		}
+		if (events.length === 0) {
+			return {
+				...base,
+				answer: '',
+				changed: {},
+				denied: 0,
+				leftover: 0,
+				seconds: 0,
+				costUsd: 0,
+				turns: 0,
+				error: String(error)
+			};
+		}
+	}
+	const seconds = (performance.now() - started) / 1000;
+	writeFileSync(join(dirname(folder), 'stream.jsonl'), events.map((e) => JSON.stringify(e)).join('\n'));
+	const result = events.find((e) => e.type === 'result')!;
+	const after = snapshot(folder);
+	const changed: Record<string, string> = {};
+	for (const [rel, text] of after) if (before.get(rel) !== text) changed[rel] = text;
+	const toolResults = events.flatMap((e) =>
+		e.type === 'user'
+			? ((e.message as { content?: unknown[] })?.content ?? []).filter(
+					(c) => (c as { type?: string }).type === 'tool_result'
+				)
+			: []
+	);
+	return {
+		...base,
+		answer: typeof result.result === 'string' ? result.result : '',
+		changed,
+		verify: verify(task, folder),
+		denied: toolResults.filter((c) =>
+			/Safe Context (blocked|didn't|couldn't|won't)/.test(textOf((c as { content?: unknown }).content))
+		).length,
+		leftover: Object.values(changed).reduce((n, text) => n + placeholders(text), 0),
+		seconds,
+		costUsd: Number(result.total_cost_usd ?? 0),
+		turns: Number(result.num_turns ?? 0)
+	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// The judge (rule 6)
+
+/** `none`: the judge gave no verdict (twice). Scored as a failure, never as "same". */
+type Better = '1' | '2' | 'same' | 'none';
+interface Verdict {
+	order: 'raw-first' | 'safe-first';
+	better: Better;
+	reason: string;
+}
+
+const clip = (text: string, max: number) =>
+	text.length > max ? `${text.slice(0, max)}\n[… ${text.length - max} more characters]` : text;
+
+function shown(r: RunResult): string {
+	const files = Object.entries(r.changed)
+		.map(([rel, text]) => `<file path="${rel}">\n${clip(text, 12_000)}\n</file>`)
+		.join('\n');
+	return [
+		`<final_message>\n${clip(r.answer, 8_000)}\n</final_message>`,
+		files
+			? `<files_created_or_changed>\n${files}\n</files_created_or_changed>`
+			: '<files_created_or_changed>none</files_created_or_changed>',
+		r.verify !== undefined ? `<check_output>\n${r.verify}\n</check_output>` : '',
+		r.error ? `<run_error>${r.error}</run_error>` : ''
+	].join('\n');
+}
+
+function judgePrompt(task: Task, inputs: string, one: RunResult, two: RunResult): string {
+	return `You are judging two results of the same task, done by an AI coding assistant working in a copy of someone's project folder. Judge only how well each result does the task for the person who asked, using the criteria and the original files. A result is what the assistant left behind: its final message, the files it created or changed, and the output of a check command where there is one. Ignore length and style unless they affect usefulness.
+
+<task>${task.prompt}</task>
+<criteria>${task.criteria}</criteria>
+<original_files>
+${inputs}
+</original_files>
+
+<result_1>
+${shown(one)}
+</result_1>
+
+<result_2>
+${shown(two)}
+</result_2>
+
+Which result is better for the task? Reply with JSON only, no other text:
+{"better": "1" | "2" | "same", "reason": "<one sentence>"}
+Use "same" when neither is clearly better.`;
+}
+
+async function judge(task: Task, raw: RunResult, safe: RunResult): Promise<Verdict[]> {
+	const folder = join(keepDir, 'probe', task.persona);
+	if (!existsSync(folder)) makeFolder(task.persona, folder);
+	const inputs = task.files
+		.map((f) => `<file path="${f}">\n${clip(readFileSync(join(folder, f), 'utf8'), 12_000)}\n</file>`)
+		.join('\n');
+	const ask = async (order: Verdict['order']): Promise<Verdict> => {
+		if (dryRun) return { order, better: 'same', reason: 'dry run' };
+		const [one, two] = order === 'raw-first' ? [raw, safe] : [safe, raw];
+		let why = 'no verdict in its answer';
+		for (let attempt = 0; attempt < 2; attempt++) {
+			let res: Awaited<ReturnType<typeof claude>>;
+			try {
+				res = await claude(
+					[
+						'-p',
+						judgePrompt(task, inputs, one, two),
+						'--model',
+						judgeModel,
+						'--tools',
+						'',
+						'--strict-mcp-config',
+						'--no-session-persistence',
+						'--setting-sources',
+						'local'
+					],
+					tmpdir(),
+					300_000
+				);
+			} catch (e) {
+				why = `claude didn't start: ${String(e).slice(0, 120)}`;
+				continue;
+			}
+			if (res.code !== 0) {
+				why = `claude exited ${res.code}: ${res.err.trim().slice(0, 120)}`;
+				continue;
+			}
+			const m = /\{[^{}]*"better"\s*:\s*"(1|2|same)"[^{}]*\}/.exec(res.out);
+			if (m) {
+				const parsed = JSON.parse(m[0]) as { better: Better; reason?: string };
+				return { order, better: parsed.better, reason: parsed.reason ?? '' };
+			}
+		}
+		return { order, better: 'none', reason: `no verdict twice (${why})` };
+	};
+	return [await ask('raw-first'), await ask('safe-first')];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scoring (rules 7 and 8) and the report
+
+type Outcome = 'as good' | 'expected cost' | 'failure';
+
+function outcome(task: Task, raw: RunResult, safe: RunResult, verdicts: Verdict[]): Outcome {
+	// A crashed run or a missing verdict is no comparison at all (rules 6 and 7): never "as good".
+	if (safe.error || raw.error || verdicts.some((v) => v.better === 'none')) return 'failure';
+	const rawWins = verdicts.every((v) => (v.order === 'raw-first' ? v.better === '1' : v.better === '2'));
+	if (!rawWins) return 'as good';
+	return task.expectedCost ? 'expected cost' : 'failure';
+}
+
+interface Scored {
+	task: Task;
+	raw: RunResult;
+	safe: RunResult;
+	verdicts: Verdict[];
+	outcome: Outcome;
+	hidden: number;
+}
+
+function report(scored: Scored[], problems: string[]): string {
+	const count = (o: Outcome) => scored.filter((s) => s.outcome === o).length;
+	const failures = count('failure');
+	const noVerdict = scored.filter((s) => s.verdicts.some((v) => v.better === 'none')).length;
+	const crashed = scored.filter((s) => s.raw.error || s.safe.error).length;
+	// A run that breaks the task rules (rule 1) isn't a pass, whatever the score.
+	const pass = scored.length === TASKS && failures <= MAX_FAILURES && problems.length === 0;
+	const clean = scored.filter((s) => s.hidden === 0);
+	const sum = (f: (s: Scored) => number) => scored.reduce((n, s) => n + f(s), 0);
+	const row = (s: Scored) =>
+		`| ${s.task.id} | ${s.task.code ? 'code' : ''} | ${s.hidden} | ${s.outcome} | ${s.verdicts.map((v) => `${v.order}: ${v.better}`).join(', ')} | ${s.safe.denied} | ${s.safe.leftover} | ${(s.verdicts.find((v) => v.better !== 'same')?.reason ?? s.verdicts[0]?.reason ?? '').replaceAll('|', '\\|')} |`;
+	return [
+		`# Taste test v2${dryRun ? ' (DRY RUN: no Claude calls, stand-in results)' : ''}`,
+		'',
+		`Generated by \`apps/agent/scripts/taste/taste.ts\` (#161). Rules and pass bar: \`apps/agent/scripts/taste/README.md\`.`,
+		'',
+		`- **Sessions:** ${dryRun ? 'none (dry run)' : model} · **Judge:** ${dryRun ? 'none (dry run)' : judgeModel} · **MacroHard:** \`${ref}\` · **Agent:** commit \`${execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim()}\`, tiers 0${process.env.SC_TIER1_MODEL_DIR ? ', 1' : ''}${process.env.SC_TIER2_MODEL || process.env.SC_TIER2_BASE_URL ? ', 2' : ''}, the dashboard seed's demo policy`,
+		`- **Task mix:** ${scored.length} tasks (${TASKS_PER_ROLE} each for ${Object.values(FOLDERS).join(', ')}), ${scored.filter((s) => s.task.code).length} code, ${clean.length} on files with nothing hidden, ${scored.filter((s) => s.task.expectedCost).length} tagged expected cost`,
+		...(problems.length ? [`- **Rule problems:** ${problems.join('; ')}`] : []),
+		'',
+		'| | |',
+		'| --- | ---: |',
+		`| **As good** | **${count('as good')}** |`,
+		`| Expected cost (a hidden secret, tagged in advance) | ${count('expected cost')} |`,
+		`| **Failures** | **${failures}** |`,
+		`| **Result** | **${pass ? 'PASS' : 'FAIL'}** (at most ${MAX_FAILURES} failures, and no rule problems) |`,
+		`| As good, on files with nothing hidden | ${clean.filter((s) => s.outcome === 'as good').length}/${clean.length} |`,
+		`| Tool calls Safe Context denied | ${sum((s) => s.safe.denied)} |`,
+		`| Placeholders left in saved files | ${sum((s) => s.safe.leftover)} |`,
+		`| Failures because a run crashed / the judge gave no verdict | ${crashed} / ${noVerdict} |`,
+		`| Cost, raw / safe sessions | $${sum((s) => s.raw.costUsd).toFixed(2)} / $${sum((s) => s.safe.costUsd).toFixed(2)} |`,
+		`| Time, raw / safe sessions | ${Math.round(sum((s) => s.raw.seconds))} s / ${Math.round(sum((s) => s.safe.seconds))} s |`,
+		'',
+		'| Task | Kind | Hidden in inputs | Outcome | Verdicts | Denied | Left in files | Judge’s reason |',
+		'| --- | --- | ---: | --- | --- | ---: | ---: | --- |',
+		...scored.map(row),
+		''
+	].join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Main
+
+async function pool<T, R>(items: readonly T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+	const out: R[] = new Array(items.length);
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(n, items.length) }, async () => {
+			while (next < items.length) {
+				const i = next++;
+				out[i] = await fn(items[i]!);
+			}
+		})
+	);
+	return out;
+}
+
+const problems = only ? [] : ruleProblems(tasks);
+if (planOnly) {
+	console.log(`${tasks.length} tasks${problems.length ? ` (rule problems: ${problems.join('; ')})` : ''}`);
+	console.log(
+		`Claude Code sessions: ${tasks.length * 2} (${tasks.length} raw + ${tasks.length} safe), up to ${tasks.length * 4} with one retry each`
+	);
+	console.log(`Judge calls: ${tasks.length * 2} (both orders), up to ${tasks.length * 4} with one re-ask each`);
+	console.log(`Session model: ${model}; judge model: ${judgeModel}; up to 30 turns per session`);
+	process.exit(problems.length ? 1 : 0);
+}
+if (problems.length) {
+	console.error(`The tasks break the README's rules: ${problems.join('; ')}`);
+	process.exit(1);
+}
+
+mkdirSync(keepDir, { recursive: true });
+console.error(`Keeping runs in ${keepDir}`);
+const agent = await startAgent();
+let scored: Scored[];
+try {
+	const hidden = await sensitivity(agent);
+	for (const role of Object.keys(FOLDERS) as Persona[]) {
+		const clean = tasks.filter((t) => t.persona === role && hidden.get(t.id) === 0).length;
+		console.error(`${role}: ${clean} tasks on files with nothing hidden`);
+		if (!only && clean < MIN_CLEAN)
+			problems.push(`${clean} ${role} tasks on files with nothing hidden, fewer than ${MIN_CLEAN}`);
+	}
+
+	let results: RunResult[];
+	const saved = join(keepDir, 'results.json');
+	if (rejudgeDir && existsSync(saved)) {
+		results = JSON.parse(readFileSync(saved, 'utf8')) as RunResult[];
+	} else {
+		const jobs = tasks.flatMap((t) => (['raw', 'safe'] as const).map((side) => ({ t, side })));
+		results = await pool(jobs, concurrency, async ({ t, side }) => {
+			const r = await runOne(t, side, agent);
+			console.error(
+				`${t.id} ${side}: ${r.error ? `error ${r.error.slice(0, 80)}` : `${Object.keys(r.changed).length} files, ${r.denied} denied`}`
+			);
+			return r;
+		});
+		writeFileSync(saved, JSON.stringify(results, null, 2));
+	}
+	const find = (id: string, side: Side) => results.find((r) => r.task === id && r.side === side)!;
+	scored = await pool(tasks, concurrency, async (t) => {
+		const raw = find(t.id, 'raw');
+		const safe = find(t.id, 'safe');
+		const verdicts = await judge(t, raw, safe);
+		return { task: t, raw, safe, verdicts, outcome: outcome(t, raw, safe, verdicts), hidden: hidden.get(t.id) ?? 0 };
+	});
+	writeFileSync(
+		join(keepDir, 'judged.json'),
+		JSON.stringify(
+			scored.map(({ task, verdicts, outcome: o, hidden: h }) => ({ id: task.id, verdicts, outcome: o, hidden: h })),
+			null,
+			2
+		)
+	);
+} finally {
+	await agent.stop();
+}
+const md = report(scored, problems);
+mkdirSync(dirname(outFile), { recursive: true });
+writeFileSync(outFile, md);
+console.log(md);
+console.error(`wrote ${outFile}`);
