@@ -88,6 +88,11 @@ SC_TIER1_MODEL_DIR=… SC_TIER2_MODEL=gemma4:e4b-it-q4_K_M \
   pnpm --filter @safecontext/agent exec tsx scripts/taste/taste.ts --model sonnet --judge-model sonnet
 ```
 
-Options: `--tasks D01,P03` (a subset), `--concurrency 3`, `--macrohard ~/github/MacroHard`,
+Tasks run one at a time, and each is saved to `<keep>/progress.json` once judged: run again with
+the same `--keep` to carry on where it stopped. If Claude Code says the usage limit is reached, the
+run waits and tries that task again every 15 minutes (`--on-limit wait`, `--wait-minutes 15`), or
+stops (`--on-limit stop`). A session cut off by the limit is started again from scratch, never scored.
+
+Options: `--tasks D01,P03` (a subset), `--concurrency 1`, `--macrohard ~/github/MacroHard`,
 `--out ../../ml/results/taste-v2.md`, `--keep <dir>` (where runs are kept; default a temp folder),
 `--rejudge <dir>` (judge and score a kept run again, without new sessions).
